@@ -2,6 +2,14 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: Project on GitHub
+- **What:**
+  - The folder is now a git repo, pushed to https://github.com/lycheebeng/survivor_game (branch `main`, public).
+  - `.gitignore` leaves out `sprites/video_sample/` (footage of another game) and the hook's local state file.
+  - `.agents/skills/nb3-pixel-character-craft` is linked as a submodule to its own repo, not copied.
+- **Why:** backups and history. Undo is now `git` instead of scratchpad copies.
+- **Skills:** verify (5 sim runs + browser check before the push).
+
 ## 2026-12-22: Slice 1, the Volcano becomes a closed arena
 - **What:**
   - The Volcano is now a 75×50-tile arena drawn as a text picture in `maps/volcano.js`: walls, 2 lava rivers, 3 bridges, a crater, rock spires and 4 closed gates. It is loaded at `index.html:50`.
