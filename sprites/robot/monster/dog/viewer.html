@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Frost Wolf Beast — 3D Viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, "Segoe UI", sans-serif; color: #e8eef6; background: #070a10; }
+  canvas { display: block; }
+  .panel { position: fixed; background: rgba(10,16,26,.78); border: 1px solid rgba(110,190,255,.35); border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(6px); }
+  #info { top: 14px; left: 14px; max-width: 280px; }
+  #info h1 { margin: 0 0 2px; font-size: 18px; letter-spacing: .06em; color: #8fd3ff; font-family: Georgia, serif; }
+  #info .sub { font-size: 12px; opacity: .7; margin-bottom: 10px; }
+  .label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; opacity: .6; margin: 10px 0 5px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { background: #18233a; color: #e8eef6; border: 1px solid #34486a; border-radius: 6px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+  button:hover { border-color: #6ec0ff; }
+  button.on { background: #6ec0ff; color: #0b1422; border-color: #6ec0ff; font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: #6ec0ff; }
+  #help { bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 12px; opacity: .85; white-space: nowrap; }
+  #help b { color: #8fd3ff; font-weight: 600; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info" class="panel">
+  <h1>FROST WOLF BEAST</h1>
+  <div class="sub">3D model built from the manual pages in this folder</div>
+
+  <div class="label">Pose</div>
+  <div class="row" id="poses"></div>
+
+  <div class="label">Show</div>
+  <div class="row">
+    <button id="tArmor" class="on">Armor</button>
+    <button id="tShackles" class="on">Shackles</button>
+    <button id="tSword">Sword</button>
+    <button id="tBreath">Frost breath</button>
+    <button id="tSnow" class="on">Snow</button>
+    <button id="tBase" class="on">Base</button>
+  </div>
+
+  <div class="label">Exploded view (E)</div>
+  <input type="range" id="explode" min="0" max="1" step="0.01" value="0">
+
+  <div class="label">Camera</div>
+  <div class="row">
+    <button data-view="front">Front</button>
+    <button data-view="back">Back</button>
+    <button data-view="left">Left</button>
+    <button data-view="right">Right</button>
+    <button data-view="top">Top</button>
+    <button data-view="below">Below</button>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <button id="tSpin">Auto-rotate</button>
+    <button id="reset">Reset view</button>
+  </div>
+</div>
+<div id="help" class="panel">
+  <b>Left-drag</b> rotate &nbsp;·&nbsp; <b>Right-drag</b> pan &nbsp;·&nbsp; <b>Scroll</b> zoom &nbsp;·&nbsp; <b>1–5</b> poses &nbsp;·&nbsp; <b>A</b> armor &nbsp;·&nbsp; <b>E</b> explode &nbsp;·&nbsp; <b>R</b> reset
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ---------- renderer, scene, camera ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+{ // icy radial gradient background
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const g = c.getContext('2d'), grad = g.createRadialGradient(256, 170, 10, 256, 256, 380);
+  grad.addColorStop(0, '#34465e'); grad.addColorStop(0.6, '#121a26'); grad.addColorStop(1, '#06080d');
+  g.fillStyle = grad; g.fillRect(0, 0, 512, 512);
+  scene.background = new THREE.CanvasTexture(c);
+  scene.background.colorSpace = THREE.SRGBColorSpace;
+}
+scene.fog = new THREE.Fog(0x121a26, 7, 16);
+
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.05, 100);
+const HOME_POS = new THREE.Vector3(3.4, 1.7, 3.6), HOME_TARGET = new THREE.Vector3(0, 0.7, 0);
+camera.position.copy(HOME_POS);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(HOME_TARGET);
+controls.enableDamping = true;
+controls.minDistance = 0.8;
+controls.maxDistance = 12;
+controls.minPolarAngle = 0;
+controls.maxPolarAngle = Math.PI;
+controls.autoRotateSpeed = 1.5;
+controls.update();
+
+// bloom: only very bright things (eyes, ice crests, frost) get a halo
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.4, 4.0));
+composer.addPass(new OutputPass());
+
+// lights
+scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x56627a, 0.9));
+const key = new THREE.DirectionalLight(0xf4f8ff, 2.2);
+key.position.set(3, 5, 4);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -2.2, right: 2.2, top: 2.5, bottom: -1.5, near: 0.5, far: 15 });
+key.shadow.bias = -0.0005;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x6ab8ff, 1.6);
+rim.position.set(-3, 2.5, -4);
+scene.add(rim);
+
+// ---------- materials ----------
+const std = (o) => new THREE.MeshStandardMaterial(o);
+const M = {
+  fur:      std({ color: 0x737a85, roughness: 0.9, flatShading: true }),
+  furDark:  std({ color: 0x4a505a, roughness: 0.9, flatShading: true }),
+  furLight: std({ color: 0xd8dde4, roughness: 0.85, flatShading: true }),
+  plate:    std({ color: 0xa3aab4, metalness: 0.7, roughness: 0.35 }),
+  plateDS:  std({ color: 0xa3aab4, metalness: 0.7, roughness: 0.35, side: THREE.DoubleSide }),
+  plateDark:std({ color: 0x5d646f, metalness: 0.6, roughness: 0.45 }),
+  horn:     std({ color: 0xc4c9d0, metalness: 0.2, roughness: 0.5 }),
+  iron:     std({ color: 0x3a3f47, metalness: 0.85, roughness: 0.4 }),
+  claw:     std({ color: 0x23262c, metalness: 0.3, roughness: 0.4 }),
+  nose:     std({ color: 0x15171b, metalness: 0.2, roughness: 0.3 }),
+  mouth:    std({ color: 0x5a1f28, roughness: 0.7 }),
+  tooth:    std({ color: 0xeef0f2, roughness: 0.4 }),
+  eye:      std({ color: 0x9fe0ff, emissive: 0x3ab4ff, emissiveIntensity: 12 }),
+  ice:      std({ color: 0x8fd8ff, emissive: 0x2a9cff, emissiveIntensity: 5, roughness: 0.2, metalness: 0.1 }),
+  steel:    std({ color: 0xcdd2d9, metalness: 0.9, roughness: 0.25 }),
+};
+
+// ---------- building helpers ----------
+const tagged = { armor: [], shackle: [], weapon: [], pieces: [] };
+function add(parent, geo, mat, pos = [0, 0, 0], rot = [0, 0, 0], scale) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(...pos); m.rotation.set(...rot);
+  if (scale) m.scale.set(...scale);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+function group(parent, pos = [0, 0, 0], rot = [0, 0, 0]) {
+  const g = new THREE.Group();
+  g.position.set(...pos); g.rotation.set(...rot);
+  parent.add(g);
+  return g;
+}
+// A "piece" is one removable part: the exploded view slides it out along `dir` (in its parent's space).
+function piece(parent, pos, rot, dir, tag) {
+  const g = group(parent, pos, rot);
+  if (dir) g.userData.dir = new THREE.Vector3(...dir).normalize();
+  tagged.pieces.push(g);
+  if (tag) tagged[tag].push(g);
+  return g;
+}
+const rbox = (w, h, d, r = 0.02) => new RoundedBoxGeometry(w, h, d, 3, r);
+const sphere = (r, ...a) => new THREE.SphereGeometry(r, 24, 16, ...a);
+const ball = new THREE.SphereGeometry(1, 20, 14);                       // scaled into ellipsoids
+const cyl = (rt, rb, h, seg = 24) => new THREE.CylinderGeometry(rt, rb, h, seg);
+const capsule = (r, len) => new THREE.CapsuleGeometry(r, len, 6, 14);
+const arcPlate = (rt, rb, h, at, width) => new THREE.CylinderGeometry(rt, rb, h, 24, 1, true, at - width / 2, width);
+const extrude = (shape, depth, bevel = 0.006) =>
+  new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 20 })
+    .translate(0, 0, -depth / 2);
+const rivetGeo = new THREE.SphereGeometry(0.008, 8, 6);
+const rivets = (parent, pts, mat = M.plateDark) => pts.forEach(p => add(parent, rivetGeo, mat, p));
+
+// seeded random, so the fur comes out the same every time
+let seed = 12345;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+// Fur tuft: a cone whose base sits at `pos`, pointing along `dir`.
+const tuftGeo = new THREE.ConeGeometry(1, 1, 5).translate(0, 0.5, 0);
+const UP = new THREE.Vector3(0, 1, 0);
+function tuft(parent, pos, dir, len, rad, mat) {
+  const m = new THREE.Mesh(tuftGeo, mat);
+  m.position.set(...pos);
+  m.scale.set(rad, len, rad);
+  m.quaternion.setFromUnitVectors(UP, new THREE.Vector3(...dir).normalize());
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+// Cover an ellipsoid with tufts that point outward and sweep backward (-z).
+function furBall(parent, c, r, n, len, rad, mat, back = 0.6, minY = -1) {
+  for (let i = 0; i < n; i++) {
+    const z = rnd() * 2 - 1, a = rnd() * Math.PI * 2, s = Math.sqrt(1 - z * z);
+    const u = [s * Math.cos(a), s * Math.sin(a), z];
+    if (u[1] < minY) continue;
+    tuft(parent, [c[0] + u[0] * r[0], c[1] + u[1] * r[1], c[2] + u[2] * r[2]],
+      [u[0], u[1] + 0.15, u[2] - back], len * (0.7 + rnd() * 0.6), rad * (0.8 + rnd() * 0.4), mat);
+  }
+}
+// A tube along a curve that gets thinner toward the end (horns).
+function taperedTube(points, r0, r1, seg = 20, radial = 10) {
+  const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+  const geo = new THREE.TubeGeometry(curve, seg, r0, radial, false);
+  const pos = geo.attributes.position, c = new THREE.Vector3(), v = new THREE.Vector3();
+  for (let i = 0; i <= seg; i++) {
+    curve.getPointAt(i / seg, c);
+    const f = THREE.MathUtils.lerp(1, r1 / r0, i / seg);
+    for (let j = 0; j <= radial; j++) {
+      const k = i * (radial + 1) + j;
+      v.fromBufferAttribute(pos, k).sub(c).multiplyScalar(f).add(c);
+      pos.setXYZ(k, v.x, v.y, v.z);
+    }
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+function flameShape(h) {               // wavy ice-flame, rising along +y
+  const s = new THREE.Shape();
+  s.moveTo(-0.03, 0);
+  s.quadraticCurveTo(-0.07, h * 0.4, -0.015, h * 0.62);
+  s.quadraticCurveTo(0.01, h * 0.8, -0.04, h);
+  s.quadraticCurveTo(0.06, h * 0.78, 0.03, h * 0.45);
+  s.quadraticCurveTo(0.055, h * 0.2, 0.03, 0);
+  s.closePath();
+  return s;
+}
+
+// ---------- the beast ----------
+// Faces +z. Its LEFT side is +x, its RIGHT side is -x.
+const J = {};                                       // named joints, rotated by poses
+const root = group(scene);
+const level = group(root, [0, 0.95, 0]);            // auto-tilts so front and back paws both touch the ground
+const body = J.body = group(level);
+
+// torso: chest, belly, hips, all furred
+add(body, ball, M.fur, [0, 0, 0.32], [0, 0, 0], [0.25, 0.3, 0.33]);
+add(body, ball, M.fur, [0, -0.01, -0.05], [0, 0, 0], [0.21, 0.23, 0.42]);
+add(body, ball, M.fur, [0, 0.01, -0.42], [0, 0, 0], [0.22, 0.25, 0.27]);
+furBall(body, [0, 0.03, 0.3], [0.24, 0.28, 0.3], 45, 0.12, 0.035, M.fur, 0.8, -0.55);
+furBall(body, [0, 0.0, -0.05], [0.2, 0.22, 0.38], 30, 0.1, 0.03, M.furDark, 0.9, -0.3);
+furBall(body, [0, 0.02, -0.42], [0.21, 0.24, 0.25], 30, 0.11, 0.035, M.fur, 0.8, -0.5);
+
+// spine armor: four plates down the back, each with a glowing ice line
+[[0.36, 0.29, -0.25], [0.12, 0.25, -0.05], [-0.14, 0.24, 0.05], [-0.38, 0.27, 0.2]].forEach(([z, y, rx], i) => {
+  const p = piece(body, [0, y, z], [rx, 0, 0], [0, 1, 0], 'armor');
+  add(p, rbox(0.26 - i * 0.015, 0.045, 0.2, 0.018), M.plate);
+  add(p, rbox(0.2 - i * 0.015, 0.03, 0.16, 0.012), M.plateDark, [0, 0.03, -0.01]);
+  add(p, rbox(0.012, 0.012, 0.15), M.ice, [0, 0.05, -0.01]);
+  for (const s of [-1, 1]) add(p, rbox(0.05, 0.04, 0.17, 0.012), M.plate, [s * 0.14, -0.025, 0], [0, 0, s * 0.6]);
+  rivets(p, [[-0.1, 0.025, 0.08], [0.1, 0.025, 0.08], [-0.1, 0.025, -0.08], [0.1, 0.025, -0.08]]);
+});
+
+// chest ruff: long pale fur hanging off the front of the chest
+const ruff = piece(body, [0, -0.02, 0.55], [0, 0, 0], [0, -0.3, 1]);
+for (let i = 0; i < 26; i++) {
+  const x = (rnd() - 0.5) * 0.36, y = (rnd() - 0.5) * 0.3;
+  tuft(ruff, [x, y, (rnd() - 0.5) * 0.05], [x * 1.5, -1, 0.35], 0.18 + rnd() * 0.14, 0.045, M.furLight);
+}
+
+// neck + mane
+const neck = J.neck = group(body, [0, 0.12, 0.58]);
+const NECK_TILT = Math.atan2(0.2, 0.14);            // neck points forward-up toward the head
+add(neck, capsule(0.12, 0.16), M.fur, [0, 0.07, 0.1], [NECK_TILT, 0, 0]);
+const mane = piece(neck, [0, 0.07, 0.1], [NECK_TILT, 0, 0], [0, 1, 0]);   // y here = along the neck
+for (let i = 0; i < 46; i++) {
+  const a = rnd() * Math.PI * 2, u = [Math.cos(a), 0, Math.sin(a)];
+  const dorsal = u[2] < -0.3;                        // the top of the neck gets the longest hair
+  tuft(mane, [u[0] * 0.12, -0.12 + rnd() * 0.26, u[2] * 0.12], [u[0], -0.75, u[2]],
+    (dorsal ? 0.42 : 0.28) + rnd() * 0.14, 0.055, M.furLight);
+}
+for (let i = 0; i < 12; i++) {                       // flowing crest down the back of the neck
+  const x = (rnd() - 0.5) * 0.1;
+  tuft(mane, [x, 0.1 - i * 0.02, -0.12], [x * 2, -0.6, -1], 0.4 + rnd() * 0.2, 0.05, M.furLight);
+}
+
+// head
+const head = J.head = group(neck, [0, 0.14, 0.2]);
+add(head, ball, M.fur, [0, 0, 0], [0, 0, 0], [0.15, 0.13, 0.16]);
+add(head, cyl(0.06, 0.105, 0.28), M.fur, [0, -0.04, 0.2], [Math.PI / 2, 0, 0], [1.1, 1, 0.75]);   // snout
+add(head, ball, M.nose, [0, -0.01, 0.345], [0, 0, 0], [0.035, 0.028, 0.03]);
+add(head, rbox(0.1, 0.03, 0.2, 0.012), M.mouth, [0, -0.085, 0.18]);
+for (const s of [-1, 1]) {
+  add(head, new THREE.ConeGeometry(0.012, 0.05, 8), M.tooth, [s * 0.035, -0.095, 0.3], [Math.PI, 0, 0]);   // fangs
+  for (const z of [0.16, 0.21, 0.25]) add(head, new THREE.ConeGeometry(0.007, 0.025, 6), M.tooth, [s * 0.045, -0.09, z], [Math.PI, 0, 0]);
+  add(head, ball, M.eye, [s * 0.085, 0.035, 0.12], [0, s * 0.5, s * -0.35], [0.03, 0.012, 0.016]);       // slanted glowing eye
+  add(head, new THREE.ConeGeometry(0.045, 0.2, 8), M.fur, [s * 0.09, 0.12, -0.03], [-0.9, 0, s * -0.35]); // ear
+  for (let i = 0; i < 6; i++)                                                                              // cheek fur
+    tuft(head, [s * 0.13, -0.04 + rnd() * 0.08, -0.02 + rnd() * 0.08], [s, -0.3, -0.7], 0.12 + rnd() * 0.06, 0.03, M.furLight);
+}
+// back-of-head mane
+const headMane = piece(head, [0, 0.02, -0.08], [0, 0, 0], [0, 0.4, -1]);
+for (let i = 0; i < 22; i++) {
+  const a = rnd() * Math.PI * 2, u = [Math.cos(a), Math.sin(a) * 0.9 + 0.1, 0];
+  tuft(headMane, [u[0] * 0.13, u[1] * 0.12, 0], [u[0] * 0.8, u[1] * 0.8 + 0.3, -1.2], 0.28 + rnd() * 0.16, 0.05, M.furLight);
+}
+// brow and forehead armor
+const brow = piece(head, [0, 0.1, 0.07], [-0.25, 0, 0], [0, 1, 0.4], 'armor');
+add(brow, rbox(0.1, 0.03, 0.16, 0.012), M.plate);
+add(brow, rbox(0.012, 0.012, 0.13), M.ice, [0, 0.02, 0]);
+for (const s of [-1, 1]) add(brow, rbox(0.09, 0.025, 0.08, 0.01), M.plate, [s * 0.075, -0.03, 0.04], [0, 0, s * -0.35]);
+// horns sweeping back
+for (const s of [-1, 1]) {
+  const horn = piece(head, [0, 0, 0], [0, 0, 0], [s, 0.6, -0.4]);
+  add(horn, taperedTube([[s * 0.08, 0.1, -0.03], [s * 0.15, 0.2, -0.17], [s * 0.19, 0.23, -0.38], [s * 0.15, 0.15, -0.58]], 0.035, 0.004), M.horn);
+  add(horn, cyl(0.04, 0.04, 0.025), M.plateDark, [s * 0.085, 0.105, -0.035], [0.6, 0, s * -0.5]);
+}
+// ice-flame crests: one on the forehead, one beside each eye, sweeping back
+const crest = piece(head, [0, 0.13, 0.04], [-1.0, Math.PI / 2, 0], [0, 1, 0]);
+add(crest, extrude(flameShape(0.3), 0.014, 0.004), M.ice);
+for (const s of [-1, 1]) {
+  const f = piece(head, [s * 0.12, 0.02, 0.1], [-1.25, Math.PI / 2, 0], [s, 0.2, -0.3]);
+  add(f, extrude(flameShape(0.2), 0.012, 0.004), M.ice);
+}
+// lower jaw (opens for howling)
+const jaw = J.jaw = group(head, [0, -0.08, 0.04]);
+add(jaw, cyl(0.045, 0.08, 0.27), M.fur, [0, -0.02, 0.15], [Math.PI / 2, 0, 0], [1, 1, 0.55]);
+add(jaw, rbox(0.08, 0.02, 0.2, 0.008), M.mouth, [0, 0.005, 0.15]);
+for (const s of [-1, 1]) {
+  add(jaw, new THREE.ConeGeometry(0.01, 0.04, 8), M.tooth, [s * 0.03, 0.02, 0.26]);
+  for (let i = 0; i < 4; i++) tuft(jaw, [s * 0.04, -0.04, 0.02 + i * 0.05], [s * 0.3, -1, -0.3], 0.07, 0.025, M.furLight);
+}
+
+// ---------- legs ----------
+const paws = [], chains = [];
+function makePaw(parent, pos) {
+  const g = group(parent, pos);
+  add(g, ball, M.fur, [0, 0, 0.03], [0, 0, 0], [0.06, 0.035, 0.08]);
+  for (const x of [-0.036, -0.012, 0.012, 0.036]) {
+    add(g, sphere(0.022), M.fur, [x, -0.005, 0.09]);
+    add(g, new THREE.ConeGeometry(0.009, 0.045, 8), M.claw, [x, -0.012, 0.118], [Math.PI / 2 + 0.45, 0, 0]);
+  }
+  paws.push(g);
+  return g;
+}
+// iron cuff with a broken chain; the chain is kept hanging straight down (see hangChains)
+function shackle(parent, pos, s, r = 0.062) {
+  const cuff = piece(parent, pos, [0, 0, 0], [s, -0.3, 0.4], 'shackle');
+  add(cuff, cyl(r, r, 0.08, 20), M.iron);
+  for (const y of [-0.036, 0.036]) add(cuff, new THREE.TorusGeometry(r, 0.008, 6, 24), M.iron, [0, y, 0], [Math.PI / 2, 0, 0]);
+  rivets(cuff, [0, 1, 2, 3, 4, 5].map(i => [Math.cos(i) * (r + 0.004), 0, Math.sin(i) * (r + 0.004)]), M.plateDark);
+  add(cuff, new THREE.TorusGeometry(0.018, 0.006, 6, 12), M.iron, [s * (r + 0.012), -0.01, 0], [0, Math.PI / 2, 0]);
+  const chainRoot = group(cuff, [s * (r + 0.015), -0.03, 0]);
+  const links = [];
+  let prev = chainRoot;
+  for (let i = 0; i < 6; i++) {
+    const link = group(prev, [0, i ? -0.048 : 0, 0]);
+    const broken = i === 5;
+    add(link, new THREE.TorusGeometry(0.02, 0.0065, 6, 12, broken ? Math.PI * 1.5 : Math.PI * 2), M.iron,
+      [0, -0.024, 0], [0, i % 2 ? Math.PI / 2 : 0, broken ? 0.8 : 0], [1, 1.45, 1]);
+    links.push(link);
+    prev = link;
+  }
+  chains.push({ root: chainRoot, links, phase: rnd() * 6 });
+}
+
+for (const s of [1, -1]) {
+  const side = s > 0 ? 'l' : 'r';
+  // front leg: shoulder → elbow → wrist → paw
+  const sh = J[side + 'FShoulder'] = group(body, [s * 0.16, -0.1, 0.4]);
+  add(sh, ball, M.fur, [0, -0.05, 0], [0, 0, 0], [0.1, 0.14, 0.11]);
+  add(sh, capsule(0.075, 0.16), M.fur, [0, -0.16, 0]);
+  furBall(sh, [0, -0.1, 0], [0.09, 0.13, 0.1], 14, 0.09, 0.03, M.fur, 0.5);
+  const shPlate = piece(sh, [s * 0.03, -0.06, 0], [0, 0, s * -0.15], [s, 0.3, 0], 'armor');
+  add(shPlate, arcPlate(0.125, 0.11, 0.2, s * Math.PI / 2, 1.9), M.plateDS);
+  add(shPlate, rbox(0.06, 0.05, 0.2, 0.015), M.plate, [s * 0.1, 0.1, 0], [0, 0, s * -0.4]);
+  add(shPlate, rbox(0.01, 0.12, 0.012), M.ice, [s * 0.125, -0.01, 0]);
+  rivets(shPlate, [[s * 0.122, 0.06, 0.05], [s * 0.122, 0.06, -0.05]]);
+  const el = J[side + 'FElbow'] = group(sh, [0, -0.3, 0]);
+  add(el, sphere(0.06), M.furDark);
+  add(el, capsule(0.045, 0.24), M.fur, [0, -0.16, 0]);
+  furBall(el, [0, -0.06, -0.02], [0.05, 0.08, 0.05], 8, 0.08, 0.025, M.fur, 0.9);
+  shackle(el, [0, -0.2, 0], s, 0.058);
+  const wr = J[side + 'FWrist'] = group(el, [0, -0.33, 0]);
+  add(wr, capsule(0.035, 0.06), M.fur, [0, -0.04, 0.005]);
+  makePaw(wr, [0, -0.1, 0]);
+
+  // hind leg: hip → knee → hock → paw
+  const hp = J[side + 'Hip'] = group(body, [s * 0.15, -0.02, -0.45]);
+  add(hp, ball, M.fur, [0, -0.12, 0.02], [0, 0, 0], [0.12, 0.18, 0.13]);
+  furBall(hp, [0, -0.1, 0.0], [0.11, 0.16, 0.12], 18, 0.1, 0.032, M.fur, 0.6);
+  const thighPlate = piece(hp, [s * 0.02, -0.08, 0.02], [0, 0, 0], [s, 0.2, 0], 'armor');
+  add(thighPlate, arcPlate(0.14, 0.12, 0.16, s * Math.PI / 2, 1.7), M.plateDS);
+  add(thighPlate, arcPlate(0.13, 0.11, 0.1, s * Math.PI / 2, 1.5), M.plateDS, [0, -0.12, 0]);
+  add(thighPlate, rbox(0.01, 0.1, 0.012), M.ice, [s * 0.142, 0.01, 0]);
+  rivets(thighPlate, [[s * 0.135, 0.05, 0.06], [s * 0.135, 0.05, -0.06]]);
+  const kn = J[side + 'Knee'] = group(hp, [0, -0.34, 0]);
+  add(kn, sphere(0.06), M.furDark);
+  add(kn, capsule(0.05, 0.25), M.fur, [0, -0.17, 0]);
+  furBall(kn, [0, -0.08, -0.02], [0.05, 0.1, 0.05], 8, 0.08, 0.025, M.fur, 0.9);
+  shackle(kn, [0, -0.2, 0], s, 0.064);
+  const ho = J[side + 'Hock'] = group(kn, [0, -0.34, 0]);
+  add(ho, sphere(0.045), M.furDark);
+  add(ho, capsule(0.035, 0.15), M.fur, [0, -0.11, 0]);
+  makePaw(ho, [0, -0.22, 0]);
+}
+
+// tail: six segments that curl up and sway
+let tailParent = body, tailPos = [0, 0.12, -0.62];
+[0.055, 0.075, 0.095, 0.105, 0.095, 0.065].forEach((r, i) => {
+  const seg = J['tail' + i] = group(tailParent, tailPos);
+  add(seg, ball, i < 2 ? M.fur : M.furLight, [0, 0, -0.065], [0, 0, 0], [r, r, 0.1]);
+  furBall(seg, [0, 0, -0.065], [r, r, 0.08], 10 + i * 2, 0.09 + i * 0.025, 0.03 + r * 0.15, i < 3 ? M.fur : M.furLight, 1.2);
+  tailParent = seg; tailPos = [0, 0, -0.13];
+});
+
+// ---------- sword (held crosswise in the mouth) ----------
+const sword = group(head, [-0.05, -0.085, 0.2], [0, 0, 0]);
+tagged.weapon.push(sword);
+const bladeShape = new THREE.Shape();
+bladeShape.moveTo(0.04, -0.04); bladeShape.lineTo(1.0, -0.03); bladeShape.lineTo(1.16, 0);
+bladeShape.lineTo(1.0, 0.03); bladeShape.lineTo(0.04, 0.04); bladeShape.closePath();
+add(sword, extrude(bladeShape, 0.012, 0.004), M.steel);
+add(sword, rbox(0.85, 0.01, 0.02, 0.004), M.ice, [0.5, 0, 0]);
+add(sword, rbox(0.04, 0.17, 0.05, 0.012), M.plateDark, [0.02, 0, 0]);
+add(sword, cyl(0.018, 0.018, 0.24, 12), M.iron, [-0.12, 0, 0], [0, 0, Math.PI / 2]);
+add(sword, sphere(0.03), M.plateDark, [-0.25, 0, 0]);
+sword.visible = false;
+
+// ---------- display base (snowy) ----------
+const base = group(scene);
+add(base, cyl(1.35, 1.4, 0.08, 64), std({ color: 0x1a2232, metalness: 0.5, roughness: 0.5 }), [0, -0.045, 0]);
+add(base, cyl(1.3, 1.3, 0.012, 64), std({ color: 0xe9eef5, roughness: 1 }), [0, -0.004, 0]);
+add(base, new THREE.TorusGeometry(1.37, 0.012, 8, 96), M.ice, [0, -0.005, 0], [Math.PI / 2, 0, 0]);
+for (let i = 0; i < 14; i++) {                                     // snow lumps
+  const a = rnd() * Math.PI * 2, d = 0.6 + rnd() * 0.65;
+  add(base, ball, std({ color: 0xeef2f8, roughness: 1 }), [Math.cos(a) * d, 0, Math.sin(a) * d], [0, 0, 0], [0.08 + rnd() * 0.1, 0.03 + rnd() * 0.03, 0.08 + rnd() * 0.1]);
+}
+
+// ---------- poses ----------
+// Mirror helper: write the left side, get the right side with z flipped.
+function pose(p, autoLevel = true) {
+  const out = { autoLevel };
+  for (const [k, v] of Object.entries(p)) {
+    if (k.startsWith('l') && J['r' + k.slice(1)]) { out[k] = v; out['r' + k.slice(1)] = [v[0], -v[1], -v[2]]; }
+    else out[k] = v;
+  }
+  return out;
+}
+const POSES = {
+  Stand: pose({
+    body: [0, 0, 0], neck: [0, 0, 0], head: [0.1, 0, 0], jaw: [0.05, 0, 0],
+    lFShoulder: [0.3, 0, 0.03], lFElbow: [-0.5, 0, 0], lFWrist: [0.2, 0, 0],
+    lHip: [-0.4, 0, 0.02], lKnee: [0.9, 0, 0], lHock: [-0.6, 0, 0],
+    tail0: [-0.5, 0, 0], tail1: [0.15, 0, 0], tail2: [0.2, 0, 0], tail3: [0.15, 0, 0],
+  }),
+  Howl: pose({
+    body: [-0.4, 0, 0], neck: [-0.65, 0, 0], head: [-0.55, 0, 0], jaw: [0.55, 0, 0],
+    lFShoulder: [0.45, 0, 0.04], lFElbow: [-0.15, 0, 0], lFWrist: [0.1, 0, 0],
+    lHip: [-0.75, 0, 0.05], lKnee: [1.55, 0, 0], lHock: [-1.1, 0, 0],
+    tail0: [-0.9, 0, 0], tail1: [0.1, 0, 0], tail2: [0.1, 0, 0], tail3: [0.1, 0, 0],
+  }),
+  Prowl: pose({
+    body: [0.12, 0, 0], neck: [0.6, 0, 0], head: [-0.35, 0, 0], jaw: [0.25, 0, 0],
+    lFShoulder: [0.75, 0, 0.06], lFElbow: [-1.3, 0, 0], lFWrist: [0.5, 0, 0],
+    lHip: [-0.75, 0, 0.04], lKnee: [1.45, 0, 0], lHock: [-0.9, 0, 0],
+    tail0: [-0.9, 0, 0], tail1: [0.05, 0, 0], tail2: [0.0, 0, 0], tail3: [0.0, 0, 0],
+  }),
+  Pounce: pose({
+    body: [-0.35, 0, 0], neck: [-0.15, 0, 0], head: [0.15, 0, 0], jaw: [0.6, 0, 0],
+    lFShoulder: [-1.3, 0, 0.05], lFElbow: [0.5, 0, 0], lFWrist: [0.4, 0, 0],
+    lHip: [0.55, 0, 0.03], lKnee: [0.45, 0, 0], lHock: [-0.2, 0, 0],
+    tail0: [0.15, 0, 0], tail1: [0.05, 0, 0], tail2: [0.05, 0, 0], tail3: [0.05, 0, 0],
+  }, false),
+  Sit: pose({
+    body: [-0.75, 0, 0], neck: [0.25, 0, 0], head: [0.45, 0, 0], jaw: [0.08, 0, 0],
+    lFShoulder: [0.75, 0, 0.03], lFElbow: [-0.05, 0, 0], lFWrist: [0.05, 0, 0],
+    lHip: [-0.9, 0, 0.15], lKnee: [2.2, 0, 0], lHock: [-1.6, 0, 0],
+    tail0: [-0.1, 0, 0], tail1: [-0.1, 0, 0], tail2: [0.1, 0, 0], tail3: [0.2, 0, 0],
+  }, false),
+};
+let target = POSES.Stand;
+for (const [name, rot] of Object.entries(target)) if (J[name]) J[name].rotation.set(...rot);
+
+const poseRow = document.getElementById('poses');
+const poseNames = Object.keys(POSES);
+const poseButtons = poseNames.map((name, i) => {
+  const b = document.createElement('button');
+  b.textContent = `${i + 1} ${name}`;
+  b.onclick = () => setPose(name);
+  poseRow.appendChild(b);
+  return b;
+});
+function setPose(name) {
+  target = POSES[name];
+  poseButtons.forEach((b, i) => b.classList.toggle('on', poseNames[i] === name));
+}
+setPose('Stand');
+
+// ---------- per-frame helpers ----------
+const tmpQ = new THREE.Quaternion(), tmpQ2 = new THREE.Quaternion(), tmpV = new THREE.Vector3(), tmpE = new THREE.Euler();
+// Paws stay flat and chains hang straight down, whatever the legs are doing.
+function levelPaws() {
+  for (const p of paws) p.quaternion.copy(p.parent.getWorldQuaternion(tmpQ)).invert();
+}
+function hangChains(t) {
+  for (const c of chains) {
+    c.root.parent.getWorldQuaternion(tmpQ).invert();
+    tmpQ2.setFromEuler(tmpE.set(Math.sin(t * 1.7 + c.phase) * 0.12, 0, Math.cos(t * 1.3 + c.phase) * 0.12));
+    c.root.quaternion.copy(tmpQ).multiply(tmpQ2);
+    c.links.forEach((l, i) => { if (i) l.rotation.set(Math.sin(t * 2.1 + c.phase + i) * 0.08, 0, Math.cos(t * 1.9 + c.phase + i) * 0.08); });
+  }
+}
+// Put the lowest paw on the snow; when autoLevel is on, also tilt the body so front and back paws match.
+function groundPaws(autoLevel) {
+  root.updateMatrixWorld(true);
+  const y = paws.map(p => p.getWorldPosition(tmpV).y);
+  const front = Math.min(y[0], y[2]), back = Math.min(y[1], y[3]);
+  if (autoLevel) level.rotation.x += (front - back) * 0.8;
+  else level.rotation.x *= 0.9;
+  root.position.y += 0.035 - Math.min(front, back);
+}
+
+// ---------- exploded view ----------
+const pieceHomes = tagged.pieces.map(o => ({ o, home: o.position.clone() }));
+const center = new THREE.Vector3(), wp = new THREE.Vector3(), dir = new THREE.Vector3();
+let explodeTarget = 0, explode = 0;
+function applyExplode(amount) {
+  for (const p of pieceHomes) p.o.position.copy(p.home);
+  if (amount < 0.001) return;
+  root.updateMatrixWorld(true);
+  body.getWorldPosition(center);
+  for (const p of pieceHomes) {
+    if (p.o.userData.dir) dir.copy(p.o.userData.dir);
+    else {
+      p.o.parent.localToWorld(wp.copy(p.home));
+      dir.subVectors(wp, center).normalize().applyQuaternion(p.o.parent.getWorldQuaternion(tmpQ).invert());
+    }
+    p.o.position.addScaledVector(dir, amount * 0.35);
+  }
+}
+
+// soft round dot, so particles are not drawn as squares
+const dot = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(0.4, 'rgba(255,255,255,.8)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+
+// ---------- frost breath ----------
+const BREATH = 90;
+const breathGeo = new THREE.BufferGeometry();
+breathGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BREATH * 3), 3));
+breathGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(BREATH * 3), 3));
+const breathPts = new THREE.Points(breathGeo, new THREE.PointsMaterial({
+  size: 0.09, map: dot, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+}));
+breathPts.frustumCulled = false;
+scene.add(breathPts);
+const breath = Array.from({ length: BREATH }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0 }));
+const mouth = group(head, [0, -0.07, 0.36]);
+let breathing = false, spawnAcc = 0;
+function updateBreath(dt) {
+  if (breathing) spawnAcc += dt * 70;
+  const fwd = tmpV.set(0, 0, 1).applyQuaternion(head.getWorldQuaternion(tmpQ));
+  const at = mouth.getWorldPosition(new THREE.Vector3());
+  const pos = breathGeo.attributes.position, col = breathGeo.attributes.color;
+  breath.forEach((b, i) => {
+    if (b.life <= 0 && spawnAcc >= 1) {
+      spawnAcc -= 1;
+      b.life = 1;
+      b.p.copy(at);
+      b.v.copy(fwd).multiplyScalar(0.9 + Math.random() * 0.5)
+        .add(new THREE.Vector3((Math.random() - 0.5) * 0.35, (Math.random() - 0.3) * 0.25, (Math.random() - 0.5) * 0.35));
+    }
+    if (b.life > 0) {
+      b.life -= dt * 0.9;
+      b.v.multiplyScalar(1 - dt * 1.2);
+      b.p.addScaledVector(b.v, dt);
+    }
+    const f = Math.max(b.life, 0) * 5;               // bright (>1) so it blooms, fading out
+    pos.setXYZ(i, b.p.x, b.p.y, b.p.z);
+    col.setXYZ(i, 0.5 * f, 0.85 * f, 1.2 * f);
+  });
+  spawnAcc = Math.min(spawnAcc, 5);
+  pos.needsUpdate = col.needsUpdate = true;
+}
+
+// ---------- falling snow ----------
+const SNOW = 900;
+const snowGeo = new THREE.BufferGeometry();
+const snowArr = new Float32Array(SNOW * 3);
+for (let i = 0; i < SNOW; i++) snowArr.set([(Math.random() - 0.5) * 8, Math.random() * 5, (Math.random() - 0.5) * 8], i * 3);
+snowGeo.setAttribute('position', new THREE.BufferAttribute(snowArr, 3));
+const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: 0xffffff, map: dot, size: 0.04, transparent: true, opacity: 0.85, depthWrite: false }));
+scene.add(snow);
+function updateSnow(dt, t) {
+  if (!snow.visible) return;
+  for (let i = 0; i < SNOW; i++) {
+    let y = snowArr[i * 3 + 1] - dt * (0.35 + (i % 7) * 0.05);
+    if (y < 0) y += 5;
+    snowArr[i * 3 + 1] = y;
+    snowArr[i * 3] += Math.sin(t + i) * dt * 0.05;
+  }
+  snowGeo.attributes.position.needsUpdate = true;
+}
+
+// ---------- UI ----------
+function toggle(id, fn) {
+  const b = document.getElementById(id);
+  b.onclick = () => { b.classList.toggle('on'); fn(b.classList.contains('on')); };
+  return b;
+}
+const armorBtn = toggle('tArmor', on => tagged.armor.forEach(m => m.visible = on));
+toggle('tShackles', on => tagged.shackle.forEach(m => m.visible = on));
+toggle('tSword', on => sword.visible = on);
+toggle('tBreath', on => breathing = on);
+toggle('tSnow', on => snow.visible = on);
+let baseOn = true;
+toggle('tBase', on => baseOn = on);
+toggle('tSpin', on => controls.autoRotate = on);
+const slider = document.getElementById('explode');
+slider.oninput = () => explodeTarget = +slider.value;
+
+let fly = null;
+function flyTo(pos, tgt = HOME_TARGET) {
+  fly = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos.clone(), t1: tgt.clone(), k: 0 };
+}
+const D = 4.8;
+const VIEWS = {
+  front: [0, 0.9, D], back: [0, 0.9, -D], left: [D, 0.9, 0], right: [-D, 0.9, 0],
+  top: [0.01, D + 0.8, 0.01], below: [0.01, -D + 1.6, 0.6],
+};
+document.querySelectorAll('[data-view]').forEach(b =>
+  b.onclick = () => flyTo(new THREE.Vector3(...VIEWS[b.dataset.view])));
+document.getElementById('reset').onclick = () => flyTo(HOME_POS);
+controls.addEventListener('start', () => fly = null);
+
+addEventListener('keydown', e => {
+  const n = parseInt(e.key);
+  if (n >= 1 && n <= poseNames.length) setPose(poseNames[n - 1]);
+  if (e.key === 'a' || e.key === 'A') armorBtn.click();
+  if (e.key === 'e' || e.key === 'E') slider.value = explodeTarget = explodeTarget > 0.5 ? 0 : 1;
+  if (e.key === 'r' || e.key === 'R') flyTo(HOME_POS);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- loop ----------
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  const k = 1 - Math.exp(-dt * 6);
+  for (const [name, rot] of Object.entries(target)) {
+    if (!J[name]) continue;
+    const r = J[name].rotation;
+    r.x += (rot[0] - r.x) * k; r.y += (rot[1] - r.y) * k; r.z += (rot[2] - r.z) * k;
+  }
+  // idle life: tail sway and breathing
+  for (let i = 1; i < 6; i++) J['tail' + i].rotation.y = Math.sin(t * 2.2 - i * 0.6) * 0.12;
+  J.neck.rotation.x += Math.sin(t * 1.4) * 0.0015;
+
+  root.updateMatrixWorld(true);
+  levelPaws();
+  hangChains(t);
+  groundPaws(target.autoLevel);
+  explode += (explodeTarget - explode) * k;
+  applyExplode(explode);
+  updateBreath(dt);
+  updateSnow(dt, t);
+  M.eye.emissiveIntensity = breathing ? 18 + Math.sin(t * 10) * 4 : 12;
+
+  if (fly) {
+    fly.k = Math.min(1, fly.k + dt * 1.6);
+    const e = fly.k * fly.k * (3 - 2 * fly.k);
+    camera.position.lerpVectors(fly.p0, fly.p1, e);
+    controls.target.lerpVectors(fly.t0, fly.t1, e);
+    if (fly.k >= 1) fly = null;
+  }
+  controls.update();
+  base.visible = baseOn && camera.position.y > 0.02;
+  composer.render();
+});
+</script>
+</body>
+</html>

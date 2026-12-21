@@ -1,0 +1,325 @@
+# Journal
+
+Short notes on what changed, why, and which skills were used. Newest first.
+
+## 2026-12-22: Slice 1, the Volcano becomes a closed arena
+- **What:**
+  - The Volcano is now a 75×50-tile arena drawn as a text picture in `maps/volcano.js`: walls, 2 lava rivers, 3 bridges, a crater, rock spires and 4 closed gates. It is loaded at `index.html:50`.
+  - Tile lookup and walls: `:217-233`.
+  - Off-screen spawns: `arenaSpawnPoint` `:234`, used at `:668`.
+  - Wall push-out: `pushOutOfSolid` `:255`. The player moves in 8px steps so a dash can't pass through a wall (`:707`); enemies are pushed out at `:823`.
+  - Lava burns by tile (`:729`), but not on bridges.
+  - The camera stops at the walls: `cameraFor`/`view` `:226-232`, used by draw `:886`, mouse aim `:505`, and the Meteors, Hurricane and Avalanche skills.
+  - Tiles are drawn by code: `drawArenaFloor` `:987`, `drawArenaTops` `:1024`.
+  - Self-checks at `:323`. New `tools/arena_tests.js`. The bot (`tools/sim.js`) now loads map files and avoids walls.
+- **Why:** first slice of the arena design (`docs/superpowers/specs/2026-12-21-arena-design.md`). The other 3 maps are unchanged.
+- **Checked:**
+  - sim 5 runs: 0 failed self-checks.
+  - On the non-Volcano maps, the bot runs match the old game exactly.
+  - The Volcano is harder for the bot: 2 of 6 wins on seeds 1-20, against 5 of 6 before, because you can no longer run forever. Balance comes in slice 2 with the stage timers.
+  - Browser: drawing, camera stop, aim, lava 24/s against 0 on a bridge, dash stops at the wall, no console errors.
+- **Later (from review):** enemies stall against the crater's flat sides; team creatures orbit through walls; cache still tiles for speed; fast knockback can push enemies through 1-tile spires.
+- **Skills:**
+  - writing-plans (after the design doc was approved)
+  - executing-plans and test-driven-development ("Start the plan": every self-check written and seen failing first)
+  - requesting-code-review (final review by a fresh reviewer, whose 3 important findings were fixed test-first)
+
+## 2026-12-22: Element orbs around the trainer
+
+- **Changed:** one small glowing ball per team member circles the trainer, in its element's colour: fire red, water blue, air white, earth brown (`ORB_COLOR` and `drawOrbs`, `index.html:951`). Orbs on the far side draw behind him and the near side in front (`index.html:921`).
+- **Why:** owner's request, like Invoker's orbs, so you can see your elements at a glance. Drawing only; game rules unchanged.
+- **Checked:** `node tools/sim.js 5 1` → 2/5 won, repeatable, 0 self-checks failed. Browser: no console errors, 3 orbs seen.
+- **Skills:** verify (project rule after every change).
+
+## 2026-12-21: Grilling session 3 (arena maps), in progress
+
+- **Decided:** closed arenas, about 3×3 screens, one per element, run in a fixed order (Volcano → Sea → Cloud → Mountain). Each map has 3 timed stages of 2:00 (same arena, exit in a new place), then a boss stage. At time-up the spawns become a chasing swarm; reach the open exit. Kills give XP automatically; coins drop and are picked up. Death restarts at the Volcano. The map-pick screen and unlocks go away.
+- **Arena:** lava rivers burn (safe while dashing) with 2–3 bridges, and enemies ignore lava. Big landmarks are solid, small props are decoration. 4 gates, one random gate opens at time-up with an arrow. Spawns come from set points, off-screen. 1 mini-boss per stage (stage 3 may have 2). Boss → backstage → next map.
+- **Backstage:** a walkable pathway room (like Midway's red carpet) where you buy items with coins; minigames come later.
+- **Parked (owner will come back after the first version):** mana. For now shop items are HP, attack, defence, speed, cooldown and magnet. Also parked: boss redesign, stars, pixelfx death poof.
+- **Look:** option A, keep the 2D canvas and fake HD-2D with a darkness layer, light holes, glow, embers, depth sorting, edge blur and vignette. The comparison page is `prototypes/hd2d_compare.html` (throwaway).
+- **Backstage details:** a "Stage complete" card with coins and bonuses, then a pathway with 3 floor pads in order: element shrine (free pick), shop, door. The shop shows 4 random items, with a reroll whose fee rises and prices that rise per repeat buy. One revive per run is for sale. Coins reset at death.
+- **Build:** each arena is a text grid in a `.js` file (32×32 tiles, loaded with `<script>`). Art is drawn by code first, with images swapped in later. Mid-stage wave breaks go away. HUD: timer in the centre (it says ESCAPE! at 0:00), "Volcano 2/3" on the left, coins on the right. Order: arena → timer, spawns and escape → coins and card → backstage → lighting → other maps and boss, with 5 bot runs and a browser check after each step.
+- **Skills:** brainstorming, then grilling (the user switched to it).
+
+## 2026-12-21: Game-dev skill kit chosen and installed
+
+- **What:** copied 7 skills from `gamedev-skills/awesome-gamedev-agent-skills` (Apache-2.0, commit `2edd54a`) into `.claude/skills/`: `level-design`, `procedural-gen`, `create-game-assets`, `game-feel`, `game-visuals`, `camera-systems` and `roguelike`. The licence is in `.claude/skills/GAMEDEV_SKILLS_LICENSE.txt`. Before copying, the two scripts in `create-game-assets/scripts/` were checked: they only read and write local images with Pillow. No game code changed.
+- **Why:** to settle which skills to use for building the game and its maps. The map route is brainstorming → level-design → procedural-gen → create-game-assets → verify. No skill covers drawing a tilemap in a plain canvas game, so a hand-made map would mean the free Tiled editor exporting to a `.js` file. Also picked: pixelfx (effects, exported as strips into `sprites/fx/`). Their code examples are mostly Godot, so the ideas need translating to JS.
+- **Not taken:** engine-specific skills (Godot, Unity, Phaser and others), and `web-game-playtest`, because `verify` already does that job.
+- **Open question:** should maps be hand-made, generated better from a seed, or a mix?
+- **Skills:** skill-finder (the user asked which skills to use).
+
+## 2026-12-21: The trainer walks in 4 directions
+
+- **What:** Gemini drew the down, right and up walks (8 frames each). The skill's scripts cut them out and built `pixel_chars/trainer/out/trainer_walk.png`, where left is a mirror of right. The new `tools/fix_trainer_sheet.py` covers the shirt that wrongly showed in walk-up frames 1 and 5, using frame 2's coat back, and repaints 105 purple fringe pixels. It writes `sprites/trainer_walk.png`. In `index.html`:
+  - The sheet loads at :261.
+  - `WALK_*` and `walkRow` are at :266–274, checked by a `console.assert`.
+  - Distance walked is tracked at :605 and :617–619.
+  - `drawTrainer` (:889) picks the row by facing and the frame by distance walked. Standing still shows frame 3.
+  - The old still sprite is the fallback.
+- **Why:** an FF-Resonance-style walk. Tying frames to distance means the feet don't slide.
+- **Checks:** `node tools/sim.js 5 1` gave the same 5 lines as before: 3/5 won, repeatable, 0 failed. In the browser, all 4 directions, the idle frame and the hurt flash were right, with no console errors.
+- **Skills:** verify (the play-5-runs rule after a game change). The nb3-pixel-character-craft scripts were run by hand.
+
+## 2026-12-21: Set up the nb3-pixel-character-craft skill for a walking trainer
+
+- **What:** cloned `nb3-pixel-character-craft` (CC0 art, MIT scripts) into `.agents/skills/`. Its `SKILL.md`, `extract_nb3_strip.py`, `assemble_sheet.py` and `stabilize_strip.py` were read first: they only do local image processing, with no network access or file deletion. The work folder is `pixel_chars/trainer/`, and the Gemini prompts are in `pixel_chars/trainer/PROMPTS.md`. Settings: `topdown4` + `cozy_48`, Mode B (the user pastes into Gemini). No game code changed yet.
+- **Why:** the user wants an FF-Resonance-style walk (down, sideways, up). Claude can't paint images, so Gemini (Nano Banana 3) draws the frames and the skill's scripts cut them out.
+- **Skills:** none invoked. The repository's own skill is being followed by hand.
+
+## 2026-12-20: The trainer sprite can be 32×48
+
+- **What:** `drawCreature` keeps each sprite's shape, so a tall sprite isn't squashed into a square (`index.html:877`). The trainer draws at its real pixel size so it stays crisp, and creatures still scale with their size (`:876`). The size rule is updated in `index.html:258` and `CLAUDE.md`. The current `sprites/trainer.png` is still 16×16 and looks the same as before until a new one is drawn.
+- **Why:** the user wants a trainer based on a red-hooded-coat concept, and 32×48 leaves room for the coat.
+- **Tested:** `node tools/sim.js 5 1` gave 3/5 won, repeatable, 0 self-checks failed. In the browser, a temporary 32×48 test sprite drew tall rather than squashed, flipped to face left and flashed when hurt, with no console errors. A first version used "wider than 16" as the rule, which would have shrunk the 32×32 Torrentail boss, so the 1:1 rule now applies only to the trainer.
+- **First trainer sprite:** `sprites/trainer.png` is now a 32×48 hooded trainer drawn by `tools/make_trainer.py` from the user's concept picture: red hooded coat with gold hems, green hair over one eye, white shirt with cross straps, two potion vials. The old 16×16 one is kept in `sprites/old/trainer_16.png`, and a 10× preview is in `sprites/old/trainer_preview.png`. Sim 3/5 won, 0 self-checks failed. In the browser it draws 32×48 next to the team with no console errors.
+- **Skills:** teach (game-dev vocabulary), karpathy-guidelines (user invoked it), verify (the project rule to play-test after a game change).
+
+## 2026-12-20: New Torrentail sprite, a chibi armoured hound
+
+- **What:** `sprites/torrentail.png` is now a 32×32 chibi armoured blue hound with a big head, a glowing eye, back fins and a blade tail. The old 16×16 sprite is kept in `sprites/old/torrentail_16.png`. The script that draws it is `sprites/robot/monster/doggie/make_sprite.py`. No code changed: `drawCreature` scales any sprite to the creature's size (`index.html:873`), and smoothing is off, so 32×32 stays crisp (`:771`).
+- **Why:** the user wanted the hound in the game, drawn in the style of a chibi pixel-art example (thick outline, 3 shades per colour, big head). We drew an original creature, not a copy of the kit's Pokémon.
+- **Tested:** `node tools/sim.js 5 1` gave 3/5 won, repeatable, 0 self-checks failed. In the browser, the sprite showed as a team member and as the Giant Torrentail boss, with no console errors.
+- **Skills:** verify (the project rule to play-test after a game change).
+
+## 2026-12-20: Cobalt Warhound 3D viewer (separate from the game)
+
+- **What:** new `sprites/robot/monster/doggie/viewer.html`, an original armoured robot hound. It is built the same way as the dog viewer: joints, poses, exploded view and camera buttons. Its parts:
+  - visor band (`viewer.html:289`);
+  - chest reactor core (`:258`);
+  - swept back fins (`:266`);
+  - heavy forearm gauntlets (`:321`);
+  - crescent tail blade (`:384`);
+  - 5 poses: Stand, Guard, Roar, Lunge, Sit (`:418`);
+  - pulse-beam particles (`:512`).
+- **Why:** the user dropped in kit screenshots of a Pokémon (Dialga). We made an original creature in a similar dark-blue armoured style, not a copy of the character.
+- **Fix during testing:** at first the glow bloomed so much the hound looked washed out. I lowered the bloom, the glow strength and the base rings (`:134`, `:403`).
+- **Tested:** in the browser: every pose, the beam, the exploded view and the camera views. No console errors.
+- **Skills:** none.
+
+## 2026-12-20: Arena zoomed out further
+
+- **What:** `arena.html` view went from 480×270 to 560×315 pixels (`arena.html:13`, `:23`), so nearly the whole rooftop is on screen. The HUD offsets DX/DY are worked out from W/H, so nothing else needed changing.
+- **Why:** the user asked to zoom out a bit more.
+- **Tested:** browser screenshot of a fight, plus a 4-minute bot run with no errors.
+- **Skills:** none.
+
+## 2026-12-20: Arena camera zoomed out and raised
+
+- **What:** `arena.html` view went from 400×225 to 480×270 pixels, so about 44% more of the arena is visible (`arena.html:23`). The HUD stays the same size. Its pieces move to the new corners and centre by DX/DY offsets via `at()` (`:1176`–`:1220`). Banners, pause and title are centred (`:1316`, `:1337`).
+- **Camera up:** the fighters' feet used to sit 18 px above the screen centre and now sit 8 px below it (`CAMY`, `:567`, used at `:1044`). The camera shows more of the arena above them.
+- **Scaling:** the page now fills the window with a fractional scale (`:27`). Whole-number scaling would have shrunk the bigger view to 2× on a typical screen.
+- **Why:** the user asked for the camera to zoom out and go up a bit.
+- **Tested:** browser screenshots of the title, fight and pause screens, plus a 4-minute bot run with no errors.
+- **Skills:** none.
+
+## 2026-12-20: Top-down arena version of the knight vs wolf fight (separate from the game)
+
+- **What:** new `sprites/robot/arena.html`, the same fight seen from above at an angle (3/4 view). It reuses the art, sounds and HUD from `fight.html`. `fight.html` and `index.html` were not changed.
+- **Movement:** the speed eases toward its target each frame instead of jumping to it, so starts and stops feel smooth but quick (`arena.html:725`, `:734`). Diagonals are normalized so they are not faster. Dash: 420 px/s with brief invincibility and afterimages (`:749`). An attack's recovery can be cancelled into a dash (`:767`).
+- **Arena:** a frozen rooftop with 4 lamp pillars that block movement and bolts (`:412`, `:466`, `:597`). Things are drawn far to near, sorted by y (`:1280`). The camera follows both axes smoothly (`:1039`).
+- **Wolf AI** (`:823`, `:852`): it circles you, and every attack has a warning. Pounce shows a red line and landing ring (`:880`). Breath turns slowly, so you can circle around it. Howl fires rings of ice spikes, each with a gap (`:912`).
+- **Bug found:** a botched edit left an old line that added `undefined` to the wolf's speed, so all positions became NaN. I trapped the property in the browser to find the line and removed it (`:648`).
+- **Balance:** a random-key bot won 14-0 at first, so I made these changes. Afterwards the bot won about half its rounds, many by under 10 HP.
+  - knight combo hits 30/32/54 → 22/24/44 (`:685`);
+  - stagger threshold 170 → 260 (`:645`);
+  - wolf HP 1800 (`:567`);
+  - the wolf waits less between moves.
+- **Tested:** browser bot over about 25 rounds. No errors; all 6 wolf attacks, stagger, KO, round flow and rematch work.
+- **Skills:** none (the game itself was not touched, so verify was not needed).
+
+## 2026-12-20: 2D pixel fight between the knight and the wolf (separate from the game)
+- **Changed:** new `sprites/robot/fight.html`, a side-view pixel duel at 400×225 where you play the knight against an AI wolf. All art is drawn in code: the knight (`drawKnight`, :262), the wolf with its legs worked out by IK (`drawWolf`, :341) and a parallax city (`genNear`, :471). Also: the knight's controls and 5 skills (`updKnight`, :630), the wolf AI picking bite, swipe, pounce, breath, howl or hop by distance (`decide`, :731), and the damage, guard and stagger rules (`hit`, :554). The HUD has bars, a timer, a radar, a skill list and a combo counter (`drawHUD`, :1011), plus a lock-on reticle (`drawLock`, :1073). Matches are best of 3.
+- **Why:** the user shared a mecha-fight video and asked for the two robots as a 2D pixel fight in that style. It is an original design, not a copy of the video.
+- **Lesson:** the first ground line (y=196) put the fighters behind the bottom HUD panels. Raising it to 172 (:21) fixed that. A random-button bot won too easily, so the wolf's HP went up from 1100 to 1400 (:519).
+- **Checked:** a bot played full matches in the browser: every wolf attack fired, plus stagger, KO, round end and rematch, with no console errors.
+- **Skills:** none (the game didn't change, so no verify).
+
+## 2026-12-20: 3D viewer for the mechanical wolf (separate from the game)
+- **Changed:** new `sprites/robot/monster/viewer.html`, built like the knight viewer: orbit from every angle, 5 poses (Stand, Howl, Prowl, Pounce, Sit; `POSES` at :456), armor plates as `piece()`s for the exploded view (:534), and bloom on the eyes and ice crests. What's new for a four-legged creature: fur made of hundreds of small cones (`tuft`/`furBall`, :198), paws that stay flat and lowest paws that stay on the ground with the body tilting to fit (`levelPaws`/`groundPaws`, :509–528), shackle chains that always hang straight down and sway (`hangChains`, :512), a frost-breath particle stream (`updateBreath`, :571), falling snow, and an optional sword in its mouth.
+- **Why:** the user asked for the same kind of viewer for the wolf manual in `sprites/robot/monster/`.
+- **Lesson:** the auto-leveller is right for standing poses but wrong for Sit, which has to stay tilted, so each pose can turn it off (`pose(..., false)`). Particles drawn as plain points are squares, and a round canvas texture fixes that.
+- **Checked:** in the browser: all 5 poses, frost breath, exploded view, armor off, the sword, the view from below, no console errors.
+- **Skills:** none (the game didn't change, so no verify).
+
+## 2026-12-20: Stop hook runs the quick checks before Claude finishes
+- **Changed:** new `.claude/settings.json` (a `Stop` hook) and `.claude/hooks/stop-checks.js`. Each time Claude tries to finish, it syntax-checks the game's `<script>` and `tools/**/*.js`, parses `tools/**/*.json` (the "lint"), then runs `node tools/sim.js 5 1` (the tests, including the `console.assert`s at `index.html:240-250`). A failure goes to stderr with exit code 2, which sends Claude back to fix it. The hook is skipped if no code file changed since the last pass (a hash of the files, saved in `.claude/hooks/.stop-checks-state.json`). It stops blocking after 3 failures in a row. It takes about 10 s.
+- **Why:** the user wanted checks to run automatically instead of relying on Claude remembering to run them. The project has no type checker, so "types" is skipped for now.
+- **Checked:** pipe tests: a pass (10 s), a skip when nothing changed (0.1 s), a broken JSON file failing 3 times and then being let through, and a broken `console.assert` (`index.html:249`) that the hook caught for real at the end of the turn.
+- **Skills:** update-config (the user asked for a hook in settings.json).
+
+## 2026-12-20: Robot viewer gets more detail, glow and an exploded view
+- **Changed (`sprites/robot/viewer.html`):** the armor is now layered. Every part is a `piece()` group: the chest has angled pectoral plates and a ridge, the stomach is 3 overlapping bands, the pauldrons have 3 shells and rivets, the thighs, greaves and vambraces have curved plates (`arcPlate`), and the boots have toe plates and a heel spur. The helmet has cheek guards and breathing holes, the back pack has vents and thrusters, and the cloth has folds (`wavy`) and gold edges (`clothFlap`). Bloom (`UnrealBloomPass`) makes only very bright things glow: the gem, the eye slit, the thrusters and the lightning. A new "Exploded view" slider (or E) slides each piece outward (`applyExplode`).
+- **Why:** the user asked for more detail and chose my recommendation (layered armor + bloom + exploded view).
+- **Lesson:** a low bloom threshold made all the shiny metal glow. Setting a high threshold (4) and very bright emissive materials makes only the parts meant to glow light up.
+- **Checked:** in the browser: Stand, Charge + Thunder, and the exploded view from the front and back, with no console errors.
+- **Skills:** none.
+
+## 2026-12-20: 3D viewer for the robot manual (separate from the game)
+- **Changed:** new `sprites/robot/viewer.html`, a Three.js page that shows the armored knight from `page1.png` / `page2.png` as a 3D model. You can orbit the camera all the way around, including from above and below. It has 4 poses, and toggles for armor (turn it off to see the bare frame from page 2), weapons, a thunder effect and the base. The model is built from simple shapes with named joints (`J`), and each pose is a table of joint angles (`POSES`). `index.html` was not touched.
+- **Why:** the user wanted to look at the model in 3D from every angle.
+- **Checked:** in the browser: all poses, armor off, the view from below (the base hides itself), no console errors.
+- **Skills:** none (the game's verify skill isn't needed because the game didn't change).
+
+## 2026-12-18: The boss catches up sooner (fixes most of the Mountain problem)
+- **Changed:** the boss speeds up once it's more than 200px away, down from 400 (`index.html:704`). It can now keep pace with you about 325px away, inside your team's range (170–340). Before, it trailed at about 525px.
+- **Why:** on the Mountain, the bot's losses and timeouts had the boss within 300px for only 3–18% of the boss wave, against 30–96% in wins. Weak starters face big crowds and keep running, so the boss never came into range. Rocks made it worse but weren't the cause: a boss that ignores rocks went 24→28/40, while this change went 24→35/40.
+- **Checked:** 10 seeds (100–109) × 4 starters per map, before → after: Mountain 24→35, Volcano 33→38, Sea 37→39, Cloud 32→36 out of 40. Boss waves are shorter, and the game is easier overall. `node tools/sim.js 5 1`: 3/5 won, repeatable, 0 self-checks failed (run 1, Emberkit on the Mountain, now dies at 8:52; run 5 dies at 14:18 instead of timing out). Browser: a boss 1395px away closed to 169px in 4s, and there were no errors.
+- **Skills:** diagnosing-bugs (the user asked to work on the Mountain problem), verify (the standing rule).
+
+## 2026-12-18: Why the Volcano boss is slow (no code change)
+- **Found:** 10 Volcano runs per starter (seeds 100–109): Drizzlet 10/10, Sproutle 9/10, Emberkit 8/10, Gustling 6/10. The slow kills and losses are fire and air starters, and both deal only half damage to the fire boss (`TYPE_CHART`, `index.html:54`). The map screen already says "you are weak here". So the type chart is doing its job, and seed 5's 15:10 timeout is one unlucky run.
+- **Why no change:** a 33/40 win rate on Volcano is fine. Whether the weak-map boss is too hard should be decided by a human playing it.
+- **Skills:** none (one scratch test that sets the map with an environment variable).
+
+## 2026-12-18: Skill animations and sounds
+- **Changed:** every skill has its own pixel animation and sound. The look table is `FX` (`index.html:135`). Sprite strips are loaded at `:265` and drawn by `drawFx` (`:861`). Sounds are played by `sfx` (`:280`); N mutes them, and the setting is remembered (`:327`). Skill shots fly as sprites (`:821`). Hits show hit frames, chips and a sound (`skillHit`, `:438`). Lasting skills (Whirlpool, Cyclone, Magma Armor, Firestorm, Tornado) are see-through sprites (`:806`). Blast rings now grow outward (ease-out). Big skills shake the world, not the HUD (`shake` at `:437`, applied at `:774`). Ice Shot shows a frost ring on almost-frozen enemies (`:814`). Dash, level-up and wave start have sounds too.
+- **One gameplay change:** a meteor now lands 0.5s after a warning circle appears (`:95`, `METEOR_FALL` at `:160`), to match the whistle in its sound.
+- **Files:** `tools/fx/*.json` hold the drawings, and `tools/fx/fx_*.js` redraw them. `node tools/make_fx.js` turns them into `sprites/fx/*.png`. `tools/make_sfx.js` makes the sounds in `sfx/*.wav`. `tools/fx/RULES.md` holds the effect rules.
+- **Why:** the user wanted good animation and sound for each skill. The fireball was matched to the user's reference ("subtle", with a longer tail), and the user approved all the drawings.
+- **Lesson:** effects use `Math.random`, never the game's `random()`, so seeded replays stay the same.
+- **Aim, tried and undone:** the user saw skills fire up or left while pressing right. That's auto-aim at the nearest enemy, working as designed. I tried "an arrow held means aim that way", but the user chose to keep auto-aim, so `aim()` is unchanged.
+- **Checked:** `node tools/sim.js 5 1` won 3/5, repeatable, 0 self-checks failed. 20 runs from seed 100 won 14/20 both with and without the meteor delay. Seed 1 takes 13:31 with or without the delay, so the slow run comes from the Mountain rocks. Browser (local server): all 18 skills drawn, the sounds load, no console errors.
+- **Skills:** skill-finder (the user asked for catalogue skills to improve the drawings). It found `ga-animation` and `ga-ux-flow` from Game-Anything, and their timing, particle, shake and flash rules went into RULES.md. Also verify (the standing rule) and subagents to draw the effects (the user said to use them).
+
+## 2026-12-18: Cloud wind gusts and Mountain rocks (step 4 done, all 4 maps have a rule)
+- **Changed:** Cloud: every 12s a 3s gust pushes you and every enemy one random way at 110px/s, with a banner and white streaks (`index.html:137`, `:514`, `:615`, `:696`). Mountain: the shared pool layout places solid grey rocks; you and enemies slide around them (`:131`, `:139`, `:523`, `:616`, `:688`). Self-check that a rock pushes things out (`:211`). Shots still fly through rocks.
+- **Why:** grilling session 2, map rules (the last two maps).
+- **Checked:** `node tools/sim.js 5 1` won 3/5, repeatable, 0 self-checks failed. The losses were Volcano runs (the older boss problem). 10 runs per starter: Cloud won 36/40 with gusts and 37/40 without, so gusts are mild. Mountain won 23/40 with rocks and 30/40 without, so rocks are the hardest rule. In scratch tests, fewer rocks, a bot that sees rocks, and a boss that ignores rocks each brought back only about 1 win, so the rocks were left as they are. Drizzlet is weak on the Mountain even with no rocks (2/10, since earth beats water). Browser: the gust moved the player about 110px in 1s with streaks and the banner, a player placed inside a rock was pushed to its edge, and there were no errors.
+- **Skills:** verify (the standing rule).
+
+## 2026-12-18: Sea shallow water (step 4, map 2 of 4)
+- **Changed:** lava's pool code is now shared, renamed `poolsNear`/`inPool` (`index.html:133`–`157`). Each map names its pool kind (`:128`–`129`). In Sea shallow water you move at 60% speed (`:136`, `:496`), and water creatures swim 50% faster (`:588`). Shallow pools are drawn blue (`:663`). The bot now calls `game.inPool` and still avoids only lava; it wades through shallow water.
+- **Why:** grilling session 2, map rules.
+- **Checked:** `node tools/sim.js 5 1` won 4/5. Run 5 (Emberkit, Volcano) timed out on the boss, and it does the same with the Sea change turned off, so it's older than this change (it's the slow boss kill noted after the skills rework). 10 Sea runs per starter: 38/40 with shallow water, 37/40 without, so it's a mild hazard. Browser: the blue pools render, wading moves 10px where dry ground moves 17px, and there are no errors.
+- **Skills:** verify (the standing rule).
+
+## 2026-12-18: 360° aiming, with auto-aim by default and M for mouse aim
+- **Changed:** W/E/R skills aim at the nearest enemy within 500px, or the way you move if no enemy is near (`index.html:322`). M switches to aiming at the mouse pointer, with no clicking (`:246`, `:253`). The aim dot (`:680`) and the HUD (`Aim: auto/mouse`) show which mode is on. The arrows still move you, and Q still dashes the way you move.
+- **Why:** the user wanted 360° aiming like a mobile thumb stick. Survivors-likes on PC use auto-aim, optional mouse aim (Brotato, Halls of Torment) or a controller. The user chose auto-aim plus a mouse toggle.
+- **Lesson:** the first try added a second `keydown` listener. The test bot's fake browser keeps only one listener per event, so the bot couldn't move and 0/5 runs won. The fix was to put M in the existing key handler.
+- **Checked:** `node tools/sim.js 5 1` won 3/5 (one loss and one timeout, both in the boss wave on Volcano). 20 runs from seed 100 won 18/20, the same as a copy with the old aiming, so nothing got worse. Mouse aim and the browser weren't checked, because auto mode blocks the local server.
+- **Skills:** verify (the standing rule). Web search on how similar games aim.
+
+## 2026-12-18: Element skills on W/E/R, team of 3, a reward after each wave
+- **Changed:** team max 3 (`index.html:82`). Capture Throw, orbs, catching and Frenzy are gone. 18 skills (`:88`): 3 tiers per element (`:112`) and 6 pair skills (fire+air is now Firestorm, fire+earth is Magma Armor). Each creature owns a key (W/E/R, `:246`, `:308`). After each wave you pick an element, then its skill: the next tier of that element or a pair with one you have (`:331`–`:353`). With a full team you can replace one creature and its key, or keep the team. Skills are built from shoot/blast/zone/repeat (`:316`). One shared popup with a queue serves level-ups and rewards (`:396`). Self-checks at `:193`.
+- **Why:** the user's design. Rewards come every wave, you choose the element, replacing swaps only that key, and creatures still orbit and evolve.
+- **Checked:** a scratch test of the reward flow and all 18 skills passed. `tools/sim.js` now casts W/E/R and picks random popup choices (the user OK'd this). `node tools/sim.js 5 1`: 5/5 won, repeatable, 0 failed self-checks. Run 1 (Emberkit, Mountain) took 11:36 and ended at 5 HP, so the boss may be slow to kill with a team of 3. Browser not checked (auto mode blocked the local server).
+- **Skills:** verify (the standing rule).
+
+## 2026-12-18: Seeds explained, verify skill corrected
+- **Learned:** a seed is the starting number of the dice, so the same seed replays the same game. It's what makes bugs repeatable and before/after tests fair. Any number works. Use 5 runs to check that nothing broke, 20–50 for balance, and the same batch to replay one bad run.
+- **Changed:** `.claude/skills/verify/SKILL.md` step 2 now explains this. Two fixes: `node tools/sim.js 1 4` does *not* replay run 4 of a batch (the starter and unlocked maps depend on the run's position), and the browser check now starts a local server, because Chrome won't open `file://` pages.
+- **Known problem seed:** `node tools/sim.js 5 1`, run 4 (Sproutle on Cloud) timed out at level 5 when this was first built. Re-run it after balance changes.
+- **Skills:** none. These were questions in chat.
+
+## 2026-12-18: The test bot sees lava
+- **Changed:** the test hook now shares `inLava` (`index.html:786`). In `tools/sim.js`, the bot turns as little as it needs to keep the next 50px dry (`:49`) and never stands still in lava (`:46`).
+- **Why:** the bot walked through lava without seeing it, so its Volcano losses said nothing about balance. The user approved the bot change.
+- **Checked:** `node tools/sim.js 5 1` won 5/5, repeatable, 0 self-checks failed. In 10 Volcano runs per starter it won 35/40 (it was 7/40 before), so 24 HP per second stays as it is. Browser check skipped: only one name was added to the hook.
+- **Skills:** verify (the standing "play 5 runs" rule).
+
+## 2026-12-18: Original 16×16 sprites for all 8 creatures and the trainer
+- **Changed:** new `tools/make_sprites.js`. The pixel art is written as text grids (one letter per colour, with the outline added automatically) and saved to `sprites/<id>.png`. Run `node tools/make_sprites.js` after editing a grid. `index.html` is unchanged: its loader (`index.html:163`) already picks up these file names.
+- **Why:** the user can't draw. The pictures they added (`fire/water/wind/earth.png`) are official Pokémon art, so they weren't used and were deleted at the user's request.
+- **Checked:** the 8× preview sheet looks right. `node tools/sim.js 5 1` won 4/5 (the loss was Volcano, the known lava issue), repeatable, 0 self-checks failed. Browser check skipped: auto mode blocked starting a local server.
+- **Skills:** verify (the standing "play 5 runs" rule).
+
+## 2026-12-18: Volcano lava pools (step 4, map 1 of 4)
+- **Changed:** the Volcano has glowing lava pools (`index.html:94`). They are placed by a hash of map squares, so the world never runs out and nothing is stored (`:101`–`:122`), with a new layout each run (`:233`). Standing in lava costs 24 HP per second, dashing over it is safe, and enemies don't mind it (`:405`). The pools are drawn on the ground (`:570`). Self-check: the start spot is clear and there are pools around it (`:160`).
+- **Why:** grilling session 2, map rules. Lava gives Q (dash) a reason to exist.
+- **Checked:** `node tools/sim.js 5 1` won 4/5. The one loss was the only Volcano run. A scratch test with 10 Volcano runs per starter won 7/40 with lava and 40/40 without. The bot can't see lava yet, so it walks straight through. Browser: the pools render, standing in one took 24 HP in 1s, and there were no errors.
+- **Skills:** verify (the standing "play 5 runs after a change" rule).
+
+## 2026-12-18: Built so Claude can play it (seed, step, bot)
+- **Changed:** seeded random. Every roll goes through `random()` (`index.html:112`), so the same seed replays the same run. Added a `paused` flag (`:719`) and a test hook, `window.game` (`:730`), with seed, start, pause, step, skipToWave and peek. Added `tools/sim.js`, a headless bot that loads the real `index.html` and plays with the real keys: 5 runs in about 5s. Added `.claude/skills/verify/SKILL.md`, the steps to check any change.
+- **Why:** tip 3 of Addy Osmani's Claude Code article ("build the app so Claude can use it"). The old sim lived in a temporary folder and ran a copy of the game, so it got lost and went stale.
+- **Checked:** `node tools/sim.js 5 1` gave 4 wins and 1 TIMEOUT (Sproutle on Cloud: the bot kites, gets stuck at level 5 and never kills the boss; this is a balance signal and wasn't changed). Seeds 100–104 gave 5/5 wins. Same seed gives the same run: yes. Browser: the hook jumps to the boss wave, the replay matches, normal play still runs, and there are no console errors.
+- **Skills:** none. I read the article note and reused the bot from the old scratchpad `play.js`.
+
+## 2026-12-18: Four maps, map select, unlocks (step 3 of 4)
+- **Changed:** 4 maps with their own ground colours (`index.html:93`, drawn at `:514`). 60% of spawns are the map's element (`:324`), and the boss is that element's giant (`:207`). Flow: pick an element, then pick a map (`:33`, `:661`). Your neutral map is always open (`:99`, `:659`). A win opens one random map that's still locked for you (`:682`). Wins and best time are saved per map (`:694`, save at `:141`). The old wave themes are gone.
+- **Why:** grilling session 2 (Q3, Q10–Q13, Q16–Q19).
+- **Note:** each element has one starter, so "element, then starter" is a single screen.
+- **Checked:** 12/12 map tests pass (unlocks, records, junk saves, 71% home spawns, map bosses) and 9/9 skill tests. 5 runs played back to back from a fresh save: 5/5 won, and all 4 maps opened by run 4. Browser: the map screen and Mountain run work, with no errors.
+
+## 2026-12-18: Arrow keys only; Throw has a cooldown
+- **Changed:** removed mouse movement. Arrows move, and Q and W aim the way you last moved (`index.html:332`); a white dot shows the aim (`:529`). Throw has a 3s cooldown and uses up an orb only when it catches; a miss just vanishes (`:203`, `:212`, `:348`). Fixed the old title text that said caught creatures become starters (`:26`).
+- **Why:** user feedback: no orb to walk over and pick up after a miss, and no right click.
+- **Checked:** 9/9 skill tests pass. A bot played 5 full runs with the real controls, not invincible: 5/5 won in about 5:22, each with a full team, using W 11–36 times and E once or twice. Q was never needed. The real browser worked with no console errors.
+- **New rule:** after every change, play 5 runs before reporting (the user asked for this).
+
+## 2026-12-18: Mouse controls and Q/W/E skills (step 2 of 4)
+- **Changed:** right click moves; hold it to follow the cursor, or click to walk to a spot (`index.html:154`, `:342`). The arrow keys still work, and WASD is gone because W is now a skill. The browser menu is blocked (`:158`). The skills start at `:209`: Q Dash (invulnerable, 4s cooldown, `:442`), W Capture Throw (catches a weakened creature at range; a miss drops the orb, `:365`), and E Frenzy (attacks 3× faster for 6s, `:398`; charges from 60 kills, `:491`). The skill bar is drawn at `:591`.
+- **Why:** from grilling session 2 (Q6–Q8, Q15), to give the player active choices instead of only walking.
+- **Checked:** 12/12 skill tests pass; 4/4 sim runs still win.
+- **Skills:** none new; ponytail mode keeps the changes small.
+
+## 2026-12-18: Every run starts fresh
+- **Changed:** removed starter unlocks. The only starters are the 4 base forms (`index.html:553` loops `BASE_FORMS`). The old saved list is deleted on load (`index.html:119`). Catching and evolving still work, but only inside a run.
+- **Why:** the user wants each run to start fresh, building the team up again through farming. This replaces the Q13 note "plus unlocked forms". Map unlocks and records still carry over between runs.
+
+## 2026-12-18: Four elements, step 1 of 4 (grilling session 2)
+- **Plan:** grilling session 2 settled elements, controls, maps and unlocks (see the summary in chat). The build order is 1. elements, 2. controls, 3. maps, 4. map rules.
+- **Changed:** leaf → earth; added air with Gustling → Galeraptor (`index.html:47` chart, `:69` species, `:74` starters). Each element now has an attack style (`:57`): fire explodes (`:357`), water slows (`:375`), air knocks back, and earth fires heavy piercing shots (`:413` `hitEnemy`). Explosion rings are drawn at `:483`.
+- **Why:** each element should feel different, not only in damage numbers.
+- **Checked:** all four starters clear wave 1 (95–97 kills; earth takes the most damage at 187), 4/4 sim runs win, and each effect fires.
+- **Skills:** `mattpocock-skills:grill-me` → `grilling`, because the user asked to be grilled before a big feature.
+
+## 2026-12-17: Train upgrades the whole species
+
+**Changed:** the "Train" level-up card now levels **every** team member of that species (for example "Train Sproutle ×2"), not just one (`trainUpgrade`, `index.html:192`).
+
+**Why:** you asked for it. With duplicates, training only one felt wasted. **Skills:** none.
+
+## 2026-12-17: Easier wave 1, modelled on real gameplay
+
+**First try (replaced):** fewer spawns and lower enemy damage. You pointed out that just lowering enemy attack isn't how the genre does it.
+
+**Research:** watched a Vampire Survivors longplay on YouTube (via Chrome). In the first ~45 seconds there is only one weak enemy type that dies in one hit, and you reach level 2 in about 40 seconds. New enemy types join around 1:15. By 2:15 the screen is crowded, but you have 3 weapons. The danger comes from numbers, not from tough enemies.
+
+**Changed:**
+- Wave 1 is fodder: enemies have 30% HP and 70% speed, and they deal full damage (`WAVE1_HP`, `WAVE1_SPEED` at `index.html:73-76`).
+- The Sproutle line gets shots that pierce (Sproutle 1, Thornwarden 2), because its slow single shot couldn't keep up with swarms (`index.html:58-59`).
+
+**Result (simulated):** every starter now ends wave 1 at about 96 kills and level 5, with level 2 at about 0:20. Before, it was 19–46 kills and the player was overrun.
+
+**Skills:** `claude-in-chrome` (for watching YouTube in your browser).
+
+## 2026-12-17: Waves, boss, orb drops, sprite support
+
+**Changed** (`index.html`)
+- 5 waves: 4 timed waves of 75 seconds, then a boss wave. Settings are at the top (`index.html:66`). `startWave` / `startBreak` are at `index.html:155` and `index.html:167`.
+- Waves 2–4 lean toward one element, in a random order every run (`pickSpawnSpecies`, `index.html:249`). Evolved enemies appear from wave 3.
+- Boss: a giant evolved creature with 10× HP. Beating it wins the run. It speeds up when far away so you can't lose it (`index.html:343`).
+- Breaks: heal 30%, a 5-second countdown, and all gems fly to you.
+- Capture orbs drop from kills (5%, or 15% from evolved creatures), with a cap of 3 (`dropLoot`, `index.html:380`). The "Capture Orbs" level-up card is gone.
+- Victory screen. Wins and fastest win time are saved (`endRun`, `index.html:525`).
+- Sprite support: put 16×16 PNGs in `sprites/`, drawn facing right (`index.html:90`, `drawCreature` at `index.html:456`).
+
+**Why:** these are the decisions from the grilling session below.
+
+**Testing:** simulated full runs in Node. All waves and breaks ran and victory triggered. The first boss had 40× HP and never died, so it's now 10×.
+
+**Skills:** none. This was building from the grilling decisions.
+
+## 2026-12-17: Grilling session (design decisions)
+
+**Skill:** `/mattpocock-skills:grill-me` (you typed it), which runs `mattpocock-skills:grilling`. It asks questions in rounds, each with a recommended answer.
+
+**Decided:** learning comes first, and Claude writes the code. Waves with breaks, 5 waves, the boss on wave 5. Only the trainer takes damage. Orbs drop from enemies. You draw 16×16 sprites in Piskel. Waves have element themes. Each change gets a short explanation with line pointers. Keep this journal.
+
+**Lesson:** `/pstack:grill-me` doesn't exist. Grill-me is in Matt Pocock's skills.
+
+## 2026-12-17: First playable version
+
+**Changed:** created `index.html`, a single-file survivors-like with creatures, a type chart, evolution, catching, level-up cards and saved unlocks.
+
+**Skills:** none. **Mistake:** the reframe said to run grill-me first and cut the game down to a small version 1. That got skipped and everything was built at once. It worked out, but grill-me should come before building.
+
+## 2026-12-17: Reframe (in `D:\AI\Documentations`)
+
+**Skill:** `/pstack:reframe` (you typed it). It teaches the expert words for an idea.
+
+**Result:** `REFRAME.md`, which covers genre terms (survivors-like, game loop, Type Object, state machine…) and a rewritten description of the game.

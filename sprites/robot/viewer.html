@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Armored Knight Robot — 3D Viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, "Segoe UI", sans-serif; color: #e8eaf0; }
+  body { background: #07090e; }
+  canvas { display: block; }
+  .panel { position: fixed; background: rgba(12,16,26,.78); border: 1px solid rgba(217,166,58,.35); border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(6px); }
+  #info { top: 14px; left: 14px; max-width: 270px; }
+  #info h1 { margin: 0 0 2px; font-size: 18px; letter-spacing: .06em; color: #f0c96a; font-family: Georgia, serif; }
+  #info .sub { font-size: 12px; opacity: .7; margin-bottom: 10px; }
+  .label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; opacity: .6; margin: 10px 0 5px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { background: #1d2436; color: #e8eaf0; border: 1px solid #3a4560; border-radius: 6px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+  button:hover { border-color: #d9a63a; }
+  button.on { background: #d9a63a; color: #141824; border-color: #d9a63a; font-weight: 600; }
+  #help { bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 12px; opacity: .85; white-space: nowrap; }
+  input[type=range] { width: 100%; accent-color: #d9a63a; }
+  #help b { color: #f0c96a; font-weight: 600; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info" class="panel">
+  <h1>ARMORED KNIGHT</h1>
+  <div class="sub">3D model built from the two manual pages (page1 / page2)</div>
+
+  <div class="label">Pose</div>
+  <div class="row" id="poses"></div>
+
+  <div class="label">Show</div>
+  <div class="row">
+    <button id="tArmor" class="on">Armor</button>
+    <button id="tWeapons" class="on">Weapons</button>
+    <button id="tThunder">Thunder</button>
+    <button id="tBase" class="on">Base</button>
+  </div>
+
+  <div class="label">Exploded view (E)</div>
+  <input type="range" id="explode" min="0" max="1" step="0.01" value="0">
+
+  <div class="label">Camera</div>
+  <div class="row">
+    <button data-view="front">Front</button>
+    <button data-view="back">Back</button>
+    <button data-view="left">Left</button>
+    <button data-view="right">Right</button>
+    <button data-view="top">Top</button>
+    <button data-view="below">Below</button>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <button id="tSpin">Auto-rotate</button>
+    <button id="reset">Reset view</button>
+  </div>
+</div>
+<div id="help" class="panel">
+  <b>Left-drag</b> rotate &nbsp;·&nbsp; <b>Right-drag</b> pan &nbsp;·&nbsp; <b>Scroll</b> zoom &nbsp;·&nbsp; <b>1–4</b> poses &nbsp;·&nbsp; <b>A</b> armor &nbsp;·&nbsp; <b>E</b> explode &nbsp;·&nbsp; <b>R</b> reset
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ---------- renderer, scene, camera ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+// background: a soft radial gradient painted on a canvas
+{
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const g = c.getContext('2d'), grad = g.createRadialGradient(256, 180, 10, 256, 256, 380);
+  grad.addColorStop(0, '#2b3550'); grad.addColorStop(0.6, '#121722'); grad.addColorStop(1, '#07090e');
+  g.fillStyle = grad; g.fillRect(0, 0, 512, 512);
+  scene.background = new THREE.CanvasTexture(c);
+  scene.background.colorSpace = THREE.SRGBColorSpace;
+}
+
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.05, 100);
+const HOME_POS = new THREE.Vector3(3.1, 1.9, 4.3), HOME_TARGET = new THREE.Vector3(0, 1.15, 0);
+camera.position.copy(HOME_POS);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(HOME_TARGET);
+controls.enableDamping = true;
+controls.minDistance = 0.8;
+controls.maxDistance = 12;
+controls.minPolarAngle = 0;          // allow looking straight down...
+controls.maxPolarAngle = Math.PI;    // ...and straight up from below
+controls.autoRotateSpeed = 1.5;
+controls.update();
+
+// bloom: only things brighter than the threshold (the glowing parts) get a halo
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.6, 0.4, 4.0);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// lights
+scene.add(new THREE.HemisphereLight(0xbfd4ff, 0x5a6478, 0.9));
+const key = new THREE.DirectionalLight(0xfff2dd, 2.2);
+key.position.set(3, 5, 4);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -2, right: 2, top: 3, bottom: -1, near: 0.5, far: 15 });
+key.shadow.bias = -0.0005;
+scene.add(key);
+const rim = new THREE.DirectionalLight(0x7aa2ff, 1.4);
+rim.position.set(-3, 2.5, -4);
+scene.add(rim);
+
+// ---------- materials ----------
+const std = (o) => new THREE.MeshStandardMaterial(o);
+const M = {
+  steel:     std({ color: 0xc9ccd2, metalness: 0.85, roughness: 0.32 }),
+  steelDS:   std({ color: 0xc9ccd2, metalness: 0.85, roughness: 0.32, side: THREE.DoubleSide }),
+  steelDark: std({ color: 0x8b919b, metalness: 0.8,  roughness: 0.4 }),
+  frame:     std({ color: 0x2c3039, metalness: 0.3,  roughness: 0.6 }),
+  joint:     std({ color: 0x1b1e24, metalness: 0.4,  roughness: 0.5 }),
+  gold:      std({ color: 0xd9a63a, metalness: 1.0,  roughness: 0.28 }),
+  cloth:     std({ color: 0x2d4fa8, metalness: 0.0,  roughness: 0.85, side: THREE.DoubleSide }),
+  visor:     std({ color: 0x07080b, metalness: 0.5,  roughness: 0.3 }),
+  leather:   std({ color: 0x4a3322, metalness: 0.0,  roughness: 0.8 }),
+  gem:       std({ color: 0xffd23a, emissive: 0xffb300, emissiveIntensity: 6, metalness: 0.2, roughness: 0.15 }),
+  eye:       std({ color: 0xffe08a, emissive: 0xffc040, emissiveIntensity: 10 }),
+};
+
+// ---------- building helpers ----------
+const tagged = { armor: [], weapon: [] };
+function add(parent, geo, mat, pos = [0, 0, 0], rot = [0, 0, 0], tag) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(...pos); m.rotation.set(...rot);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  if (tag) tagged[tag].push(m);
+  return m;
+}
+function group(parent, pos = [0, 0, 0], rot = [0, 0, 0], tag) {
+  const g = new THREE.Group();
+  g.position.set(...pos); g.rotation.set(...rot);
+  parent.add(g);
+  if (tag) tagged[tag].push(g);
+  return g;
+}
+const rbox = (w, h, d, r = 0.02) => new RoundedBoxGeometry(w, h, d, 3, r);
+const sphere = (r, ...a) => new THREE.SphereGeometry(r, 24, 16, ...a);
+const cyl = (rt, rb, h, seg = 24) => new THREE.CylinderGeometry(rt, rb, h, seg);
+const capsule = (r, len) => new THREE.CapsuleGeometry(r, len, 6, 16);
+const extrude = (shape, depth, bevel = 0.008) =>
+  new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 24 })
+    .translate(0, 0, -depth / 2);
+function flapShape(w, h) {            // cloth flap: straight top, pointed bottom
+  const s = new THREE.Shape();
+  s.moveTo(-w / 2, 0); s.lineTo(w / 2, 0); s.lineTo(w / 2, -h * 0.8); s.lineTo(0, -h); s.lineTo(-w / 2, -h * 0.8); s.closePath();
+  return s;
+}
+
+// ---------- the knight ----------
+// Faces +z. Its LEFT side is +x, its RIGHT side is -x.
+// Every armor part is one "piece" (a group tagged 'armor'), so the exploded view can pull it off whole.
+// piece(..., dir) gives the direction it flies out in its parent's space; without one it flies away from the chest.
+function piece(parent, pos, rot = [0, 0, 0], dir) {
+  const g = group(parent, pos, rot, 'armor');
+  if (dir) g.userData.dir = new THREE.Vector3(...dir).normalize();
+  return g;
+}
+const rivetGeo = new THREE.SphereGeometry(0.009, 8, 6);
+const rivets = (parent, pts, mat = M.gold) => pts.forEach(p => add(parent, rivetGeo, mat, p));
+// open curved plate: part of a cylinder wall, centred on angle `at` (0 = front, PI/2 = +x side)
+const arcPlate = (rt, rb, h, at, width) => new THREE.CylinderGeometry(rt, rb, h, 24, 1, true, at - width / 2, width);
+// ripple a flat geometry in z so cloth looks folded
+function wavy(geo, amp = 0.007, freq = 45) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + Math.sin(p.getX(i) * freq) * amp * Math.min(1, -p.getY(i) * 4));
+  geo.computeVertexNormals();
+  return geo;
+}
+// cloth flap with a gold edge: a slightly bigger, thinner gold copy sits inside it, so only its border shows
+function clothFlap(parent, w, h, pos, rot, dir) {
+  const g = piece(parent, pos, rot, dir);
+  add(g, wavy(extrude(flapShape(w, h), 0.01, 0.003)), M.cloth);
+  add(g, wavy(extrude(flapShape(w + 0.02, h + 0.025), 0.006, 0.002)), M.gold, [0, 0.008, 0]);
+  add(g, rbox(w + 0.02, 0.035, 0.03, 0.01), M.gold, [0, 0.005, 0]);
+  return g;
+}
+
+const J = {};                                   // named joints, rotated by poses
+const root = group(scene);
+const hips = J.hips = group(root, [0, 1.0, 0]);
+
+// pelvis + waist (inner frame)
+add(hips, rbox(0.30, 0.16, 0.20, 0.04), M.frame);
+const torso = J.torso = group(hips, [0, 0.1, 0]);
+add(torso, capsule(0.09, 0.1), M.joint, [0, 0.06, 0]);
+add(torso, rbox(0.38, 0.30, 0.24, 0.05), M.frame, [0, 0.32, 0]);
+
+// belt
+const belt = piece(hips, [0, 0.07, 0], [0, 0, 0], [0, -0.3, 1]);
+add(belt, rbox(0.34, 0.045, 0.25, 0.015), M.leather);
+add(belt, rbox(0.07, 0.055, 0.02, 0.008), M.gold, [0, 0, 0.128]);
+add(belt, rbox(0.035, 0.03, 0.025, 0.006), M.leather, [0, 0, 0.13]);
+
+// chest: core plate, two angled pectoral plates, centre ridge, thunder gem
+const chest = piece(torso, [0, 0.35, 0.01], [0, 0, 0], [0, 0.1, 1]);
+add(chest, rbox(0.48, 0.32, 0.32, 0.07), M.steel);
+for (const s of [-1, 1]) {
+  add(chest, rbox(0.22, 0.15, 0.05, 0.025), M.steel, [s * 0.11, 0.06, 0.16], [-0.12, s * 0.25, 0]);
+  add(chest, rbox(0.21, 0.012, 0.014, 0.005), M.gold, [s * 0.11, -0.017, 0.187], [-0.12, s * 0.25, 0]);
+  rivets(chest, [[s * 0.21, 0.09, 0.14], [s * 0.215, 0.0, 0.145], [s * 0.21, -0.09, 0.14]], M.steelDark);
+}
+add(chest, rbox(0.032, 0.29, 0.03, 0.01), M.steelDark, [0, -0.01, 0.168]);
+add(chest, new THREE.TorusGeometry(0.055, 0.011, 8, 24), M.gold, [0, -0.03, 0.19]);
+add(chest, new THREE.OctahedronGeometry(0.045), M.gem, [0, -0.03, 0.198]).scale.set(1, 1.25, 0.6);
+const collar = piece(torso, [0, 0.55, -0.02], [0, 0, 0], [0, 1, -0.3]);
+add(collar, rbox(0.36, 0.07, 0.30, 0.03), M.steelDark);
+add(collar, rbox(0.30, 0.05, 0.26, 0.02), M.steel, [0, 0.045, 0]);
+
+// stomach: three overlapping bands
+const abs = piece(torso, [0, 0.12, 0.005], [0, 0, 0], [0, -0.2, 1]);
+for (let i = 0; i < 3; i++)
+  add(abs, rbox(0.37 - i * 0.025, 0.05, 0.28 - i * 0.01, 0.02), i % 2 ? M.steelDark : M.steel, [0, 0.04 - i * 0.045, 0.004 * i]);
+
+// back pack with vents and two thrusters
+const pack = piece(torso, [0, 0.36, -0.2], [0, 0, 0], [0, 0, -1]);
+add(pack, rbox(0.42, 0.30, 0.09, 0.03), M.steelDark);
+for (const y of [0.07, 0.025, -0.02]) add(pack, rbox(0.14, 0.015, 0.02, 0.005), M.visor, [0, y, -0.047]);
+for (const s of [-1, 1]) {
+  add(pack, cyl(0.035, 0.046, 0.18), M.steel, [s * 0.13, -0.06, -0.07]);
+  add(pack, cyl(0.028, 0.028, 0.01), M.eye, [s * 0.13, -0.151, -0.07]);
+  rivets(pack, [[s * 0.18, 0.12, -0.047], [s * 0.18, -0.12, -0.047]]);
+}
+
+// head
+const head = J.head = group(torso, [0, 0.6, 0]);
+add(head, cyl(0.05, 0.05, 0.12), M.joint, [0, 0.0, 0]);
+add(head, sphere(0.12), M.frame, [0, 0.14, 0.0]);                                // bare frame head
+add(head, rbox(0.06, 0.035, 0.02, 0.008), M.eye, [0, 0.16, 0.115]);             // frame "eye"
+const helm = piece(head, [0, 0, 0], [0, 0, 0], [0, 1, 0.15]);
+const helmProfile = [[0.155, 0], [0.165, 0.06], [0.168, 0.16], [0.16, 0.24], [0.13, 0.29], [0.08, 0.315], [0.0, 0.322]]
+  .map(([x, y]) => new THREE.Vector2(x, y));
+add(helm, new THREE.LatheGeometry(helmProfile, 40), M.steelDS).scale.set(1, 1, 1.08);
+add(helm, cyl(0.15, 0.175, 0.05, 32), M.steelDark, [0, -0.015, -0.01]);               // neck guard
+add(helm, rbox(0.17, 0.22, 0.06, 0.02), M.steelDark, [0, 0.13, 0.155]);                // face plate
+add(helm, rbox(0.21, 0.03, 0.02, 0.006), M.eye, [0, 0.175, 0.188]);                    // glowing eye slit
+add(helm, rbox(0.025, 0.1, 0.02, 0.006), M.visor, [0, 0.11, 0.188]);                   // mouth slit
+for (const s of [-1, 1]) {
+  for (const y of [0.06, 0.09, 0.12]) add(helm, cyl(0.007, 0.007, 0.02, 8), M.visor, [s * 0.05, y, 0.186], [Math.PI / 2, 0, 0]);
+  add(helm, rbox(0.05, 0.15, 0.12, 0.02), M.steel, [s * 0.15, 0.1, 0.08], [0, s * 0.35, 0]);     // cheek guard
+  add(helm, cyl(0.05, 0.05, 0.03), M.gold, [s * 0.172, 0.15, -0.01], [0, 0, Math.PI / 2]);
+  rivets(helm, [[s * 0.17, 0.05, 0.1], [s * 0.172, 0.15, 0.06]]);
+}
+add(helm, new THREE.TorusGeometry(0.168, 0.011, 8, 40), M.gold, [0, 0.215, 0], [Math.PI / 2, 0, 0]).scale.set(1, 1.08, 1);
+const crestShape = new THREE.Shape();
+crestShape.moveTo(-0.16, 0); crestShape.quadraticCurveTo(-0.12, 0.12, 0.04, 0.16);
+crestShape.lineTo(0.2, 0.06); crestShape.quadraticCurveTo(0.12, 0.02, 0.15, -0.02); crestShape.closePath();
+add(helm, extrude(crestShape, 0.018, 0.005), M.steel, [0, 0.28, 0], [0, -Math.PI / 2, 0]);
+add(helm, extrude(crestShape, 0.03, 0.002), M.gold, [0, 0.275, 0], [0, -Math.PI / 2, 0]).scale.set(0.9, 0.25, 1);
+
+// arms (s = +1 left with shield, s = -1 right with halberd)
+for (const s of [1, -1]) {
+  const side = s > 0 ? 'l' : 'r';
+  const sh = J[side + 'Shoulder'] = group(torso, [s * 0.27, 0.45, 0]);
+  add(sh, sphere(0.07), M.joint);
+  add(sh, capsule(0.055, 0.22), M.frame, [0, -0.19, 0]);
+  const upper = piece(sh, [0, -0.18, 0], [0, 0, 0], [s, -0.3, 0]);
+  add(upper, cyl(0.075, 0.07, 0.2), M.steel);
+  add(upper, cyl(0.081, 0.079, 0.045), M.steelDark, [0, 0.04, 0]);
+  add(upper, cyl(0.079, 0.075, 0.045), M.steelDark, [0, -0.04, 0]);
+
+  // pauldron: three stacked shells, gold rim with rivets, small spike
+  const pd = piece(sh, [s * 0.06, 0.03, 0], [0, 0, s * -0.35], [s, 0.6, 0]);
+  const shell = group(pd); shell.scale.set(1, 0.85, 1.12);
+  add(shell, sphere(0.17, 0, Math.PI * 2, 0, Math.PI * 0.55), M.steel);
+  add(shell, new THREE.TorusGeometry(0.168, 0.012, 8, 40), M.gold, [0, -0.027, 0], [Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    add(shell, rivetGeo, M.steelDark, [Math.cos(a) * 0.168, 0.012, Math.sin(a) * 0.168]);
+  }
+  const shell2 = group(pd, [0, -0.07, 0]); shell2.scale.set(1.06, 0.7, 1.16);
+  add(shell2, sphere(0.165, 0, Math.PI * 2, 0, Math.PI * 0.5), M.steelDark);
+  const shell3 = group(pd, [0, -0.115, 0]); shell3.scale.set(1.1, 0.55, 1.2);
+  add(shell3, sphere(0.16, 0, Math.PI * 2, 0, Math.PI * 0.5), M.steel);
+  add(pd, cyl(0.012, 0.03, 0.09, 12), M.gold, [s * 0.05, 0.15, 0], [0, 0, s * -0.3]);
+  clothFlap(sh, 0.14, 0.24, [s * 0.115, -0.04, 0], [0, s * Math.PI / 2, s * 0.08], [s, -0.2, 0]);
+
+  const el = J[side + 'Elbow'] = group(sh, [0, -0.34, 0]);
+  add(el, sphere(0.06), M.joint);
+  const cop = piece(el, [0, 0, -0.02], [0, 0, 0], [0, 0, -1]);
+  add(cop, sphere(0.075, 0, Math.PI * 2, 0, Math.PI * 0.6), M.steelDark, [0, 0, 0], [-Math.PI / 2, 0, 0]);
+  add(cop, cyl(0.055, 0.055, 0.014, 20), M.steel, [s * 0.07, 0, 0.01], [0, 0, Math.PI / 2]);
+  rivets(cop, [[s * 0.078, 0, 0.01]]);
+  add(el, capsule(0.05, 0.2), M.frame, [0, -0.15, 0]);
+
+  const vam = piece(el, [0, -0.16, 0], [0, 0, 0], [s, -0.2, 0]);
+  add(vam, cyl(0.068, 0.088, 0.24), M.steel);
+  add(vam, arcPlate(0.08, 0.098, 0.17, s * Math.PI / 2, 1.7), M.steelDS, [0, -0.01, 0]);
+  add(vam, new THREE.TorusGeometry(0.088, 0.01, 8, 30), M.gold, [0, -0.115, 0], [Math.PI / 2, 0, 0]);
+  rivets(vam, [[s * 0.092, 0.05, 0], [s * 0.098, -0.06, 0]]);
+
+  const wr = J[side + 'Wrist'] = group(el, [0, -0.31, 0]);
+  add(wr, rbox(0.09, 0.1, 0.1, 0.025), M.joint, [0, -0.06, 0]);
+  add(wr, rbox(0.04, 0.06, 0.04, 0.012), M.joint, [0, -0.04, 0.06]);                       // thumb
+  for (let i = 0; i < 4; i++) add(wr, rbox(0.019, 0.045, 0.03, 0.008), M.joint, [-0.03 + i * 0.02, -0.11, 0.025]); // fingers
+  const gaunt = piece(wr, [s * 0.012, -0.05, 0], [0, 0, 0], [s, -0.5, 0]);
+  add(gaunt, rbox(0.1, 0.075, 0.11, 0.02), M.steel);
+  add(gaunt, rbox(0.104, 0.022, 0.115, 0.008), M.steelDark, [0, -0.04, 0]);
+  add(gaunt, rbox(0.03, 0.03, 0.03, 0.01), M.gold, [s * 0.05, 0.01, 0]);
+}
+
+// legs
+for (const s of [1, -1]) {
+  const side = s > 0 ? 'l' : 'r';
+  const hp = J[side + 'Hip'] = group(hips, [s * 0.12, -0.06, 0]);
+  add(hp, sphere(0.07), M.joint);
+  add(hp, capsule(0.065, 0.28), M.frame, [0, -0.22, 0]);
+  const thigh = piece(hp, [0, -0.21, 0], [0, 0, 0], [s * 0.6, -0.3, 1]);
+  add(thigh, cyl(0.1, 0.085, 0.3), M.steel);
+  add(thigh, arcPlate(0.113, 0.106, 0.13, 0, 2.0), M.steelDS, [0, 0.07, 0]);
+  add(thigh, arcPlate(0.105, 0.097, 0.13, 0, 1.8), M.steelDS, [0, -0.06, 0]);
+  add(thigh, new THREE.TorusGeometry(0.102, 0.009, 8, 30), M.gold, [0, 0.14, 0], [Math.PI / 2, 0, 0]);
+  rivets(thigh, [[-0.07, 0.07, 0.085], [0.07, 0.07, 0.085], [-0.065, -0.06, 0.078], [0.065, -0.06, 0.078]]);
+  // skirt pieces move with the thigh so they don't poke through it
+  clothFlap(hp, 0.17, 0.4, [-s * 0.01, 0.06, 0.15], [-0.12, 0, 0], [0, -0.2, 1]);
+  const fauld = piece(hp, [s * 0.12, -0.03, 0], [0, 0, s * 0.18], [s, 0, 0]);
+  add(fauld, rbox(0.05, 0.24, 0.2, 0.02), M.steel);
+  add(fauld, rbox(0.054, 0.08, 0.205, 0.02), M.steelDark, [0, -0.09, 0]);
+  rivets(fauld, [[s * 0.027, 0.08, 0.06], [s * 0.027, 0.08, -0.06]]);
+
+  const kn = J[side + 'Knee'] = group(hp, [0, -0.46, 0]);
+  add(kn, sphere(0.065), M.joint);
+  const kneeCop = piece(kn, [0, 0.01, 0.05], [0, 0, 0], [0, 0, 1]);
+  add(kneeCop, sphere(0.088), M.steel).scale.set(1, 1, 0.8);
+  add(kneeCop, new THREE.ConeGeometry(0.03, 0.08, 12), M.gold, [0, 0, 0.09], [Math.PI / 2, 0, 0]);
+  for (const t of [-1, 1]) add(kneeCop, cyl(0.05, 0.05, 0.012, 20), M.steelDark, [t * 0.078, 0, -0.03], [0, 0, Math.PI / 2]);
+  add(kn, capsule(0.06, 0.28), M.frame, [0, -0.2, 0]);
+
+  const greave = piece(kn, [0, -0.21, 0], [0, 0, 0], [s * 0.6, 0, 1]);
+  add(greave, cyl(0.085, 0.112, 0.34), M.steel);
+  add(greave, rbox(0.045, 0.3, 0.05, 0.02), M.steelDark, [0, 0.01, 0.09], [-0.08, 0, 0]);
+  for (const t of [-1, 1]) add(greave, arcPlate(0.095, 0.12, 0.2, t * Math.PI / 2, 1.2), M.steelDS, [0, -0.05, 0]);
+  add(greave, new THREE.TorusGeometry(0.113, 0.01, 8, 30), M.gold, [0, -0.165, 0], [Math.PI / 2, 0, 0]);
+  rivets(greave, [[0, 0.1, 0.12], [0, 0.0, 0.122], [0, -0.1, 0.124]]);
+
+  const an = J[side + 'Ankle'] = group(kn, [0, -0.42, 0]);
+  add(an, rbox(0.13, 0.05, 0.24, 0.015), M.frame, [0, -0.07, 0.03]);
+  const boot = piece(an, [0, -0.04, 0.04], [0, 0, 0], [s * 0.5, 0.15, 1]);
+  add(boot, rbox(0.15, 0.09, 0.22, 0.03), M.steel, [0, 0, -0.02]);
+  for (let i = 0; i < 3; i++)                                                             // toe plates
+    add(boot, rbox(0.14 - i * 0.012, 0.05, 0.06, 0.015), i % 2 ? M.steel : M.steelDark, [0, -0.01 - i * 0.008, 0.1 + i * 0.045], [0.12 + i * 0.12, 0, 0]);
+  add(boot, new THREE.ConeGeometry(0.018, 0.06, 10), M.gold, [0, -0.01, -0.15], [-Math.PI / 2, 0, 0]);   // heel spur
+}
+
+// cape hanging from the back of the waist, with a gold diamond
+const cape = clothFlap(hips, 0.4, 0.62, [0, 0.05, -0.16], [0.16, 0, 0], [0, -0.2, -1]);
+add(cape, rbox(0.07, 0.07, 0.012, 0.006), M.gold, [0, -0.22, -0.012], [0, 0, Math.PI / 4]);
+
+// ---------- weapons ----------
+// Halberd: built along +y, gripped at y=0, then tipped so +y follows the wrist's local +z.
+const hb = group(J.rWrist, [0, -0.06, 0], [Math.PI / 2, 0, 0], 'weapon');
+add(hb, cyl(0.022, 0.022, 2.3, 12), M.steelDark, [0, 0.35, 0]);
+for (const y of [-0.08, 0.0, 0.08]) add(hb, cyl(0.027, 0.027, 0.05, 12), M.leather, [0, y, 0]);
+for (const y of [1.18, 1.32, -0.78]) add(hb, cyl(0.032, 0.032, 0.035, 12), M.gold, [0, y, 0]);
+const bladeShape = new THREE.Shape();
+bladeShape.moveTo(-0.045, 0); bladeShape.lineTo(-0.065, 0.32); bladeShape.quadraticCurveTo(-0.04, 0.55, 0, 0.78);
+bladeShape.quadraticCurveTo(0.04, 0.55, 0.065, 0.32); bladeShape.lineTo(0.045, 0); bladeShape.closePath();
+const spearHead = add(hb, extrude(bladeShape, 0.014, 0.006), M.steel, [0, 1.48, 0]);
+add(hb, rbox(0.012, 0.6, 0.03, 0.004), M.gold, [0, 1.8, 0]);                     // blade ridge
+const axe = new THREE.Shape();
+axe.absarc(0, 0, 0.26, -1.2, 1.2, false);
+axe.absarc(-0.12, 0, 0.3, 0.85, -0.85, true);
+add(hb, extrude(axe, 0.012, 0.005), M.steel, [0.02, 1.25, 0]);
+add(hb, rbox(0.14, 0.09, 0.035, 0.01), M.steelDark, [0.07, 1.25, 0]);
+add(hb, new THREE.ConeGeometry(0.03, 0.2, 12), M.steel, [-0.11, 1.25, 0], [0, 0, Math.PI / 2]);
+add(hb, new THREE.ConeGeometry(0.025, 0.14, 12), M.steelDark, [0, -0.87, 0], [Math.PI, 0, 0]);
+
+// Shield on the left forearm, front facing outward (+x).
+const shieldShape = new THREE.Shape();
+shieldShape.moveTo(-0.17, 0.24); shieldShape.quadraticCurveTo(0, 0.33, 0.17, 0.24);
+shieldShape.lineTo(0.18, 0.02); shieldShape.quadraticCurveTo(0.16, -0.22, 0, -0.44);
+shieldShape.quadraticCurveTo(-0.16, -0.22, -0.18, 0.02); shieldShape.closePath();
+const shield = group(J.lElbow, [0.12, -0.14, 0.02], [0, Math.PI / 2, 0], 'weapon');
+add(shield, extrude(shieldShape, 0.03, 0.012), M.steel);
+add(shield, extrude(shieldShape, 0.02, 0.004), M.gold, [0, 0, -0.012]).scale.set(1.07, 1.06, 1);
+add(shield, rbox(0.025, 0.66, 0.02, 0.008), M.steelDark, [0, -0.08, 0.03]);
+add(shield, cyl(0.07, 0.07, 0.02, 32), M.gold, [0, 0.04, 0.035], [Math.PI / 2, 0, 0]);
+add(shield, new THREE.OctahedronGeometry(0.04), M.gem, [0, 0.04, 0.05]).scale.set(1, 1.3, 0.5);
+
+// ---------- display base ----------
+const base = group(scene);
+add(base, cyl(0.85, 0.9, 0.06, 64), std({ color: 0x1a2030, metalness: 0.6, roughness: 0.45 }), [0, -0.03, 0]);
+add(base, new THREE.TorusGeometry(0.87, 0.012, 8, 80), M.gold, [0, -0.002, 0], [Math.PI / 2, 0, 0]);
+const ring = add(base, new THREE.RingGeometry(0.55, 0.57, 64), M.gold, [0, 0.001, 0], [-Math.PI / 2, 0, 0]);
+ring.castShadow = false;
+
+// ---------- poses ----------
+const POSES = {
+  Stand: {
+    rShoulder: [-0.1, 0, -0.12], rElbow: [-1.45, 0, 0], rWrist: [0, 0, 0],
+    lShoulder: [-0.25, 0, 0.14], lElbow: [-1.1, 0, 0], lWrist: [0, 0, 0],
+    rHip: [0, 0, -0.07], lHip: [0, 0, 0.07], rKnee: [0, 0, 0], lKnee: [0, 0, 0],
+    rAnkle: [0, 0, 0.07], lAnkle: [0, 0, -0.07], torso: [0, 0, 0], head: [0, 0, 0], hips: [0, 0, 0],
+  },
+  Guard: {
+    rShoulder: [-0.55, 0, -0.2], rElbow: [-1.0, 0, 0], rWrist: [0.6, 0, 0],
+    lShoulder: [-1.25, 0.2, 0.25], lElbow: [-0.7, 0, 0], lWrist: [0, 0, 0],
+    rHip: [-0.6, 0, -0.18], lHip: [-0.1, 0, 0.22], rKnee: [0.9, 0, 0], lKnee: [0.6, 0, 0],
+    rAnkle: [-0.3, 0, 0.15], lAnkle: [-0.45, 0, -0.2], torso: [0.25, 0.25, 0], head: [-0.15, -0.25, 0], hips: [0, 0, 0],
+  },
+  Charge: {
+    rShoulder: [-1.35, 0, -0.1], rElbow: [-0.25, 0, 0], rWrist: [1.6, 0, 0],
+    lShoulder: [-0.9, 0, 0.3], lElbow: [-1.2, 0, 0], lWrist: [0, 0, 0],
+    rHip: [-0.95, 0, -0.06], lHip: [0.55, 0, 0.06], rKnee: [1.0, 0, 0], lKnee: [0.35, 0, 0],
+    rAnkle: [0, 0, 0], lAnkle: [-0.4, 0, 0], torso: [0.3, -0.35, 0], head: [-0.25, 0.3, 0], hips: [0, 0.2, 0],
+  },
+  Victory: {
+    rShoulder: [-2.9, 0, -0.25], rElbow: [-0.3, 0, 0], rWrist: [1.6, 0, 0],
+    lShoulder: [-0.2, 0, 0.35], lElbow: [-0.6, 0, 0], lWrist: [0, 0, 0],
+    rHip: [0, 0, -0.2], lHip: [0, 0, 0.2], rKnee: [0, 0, 0], lKnee: [0, 0, 0],
+    rAnkle: [0, 0, 0.2], lAnkle: [0, 0, -0.2], torso: [-0.1, 0, 0], head: [-0.25, 0, 0], hips: [0, 0, 0],
+  },
+};
+let target = POSES.Stand;
+for (const [name, rot] of Object.entries(target)) J[name].rotation.set(...rot);
+
+const poseRow = document.getElementById('poses');
+const poseButtons = Object.keys(POSES).map((name, i) => {
+  const b = document.createElement('button');
+  b.textContent = `${i + 1} ${name}`;
+  b.onclick = () => setPose(name);
+  poseRow.appendChild(b);
+  return b;
+});
+function setPose(name) {
+  target = POSES[name];
+  poseButtons.forEach(b => b.classList.toggle('on', b.textContent.endsWith(name)));
+}
+setPose('Stand');
+
+// Keep the lowest foot standing on the base whatever the pose.
+const tmp = new THREE.Vector3();
+function groundFeet() {
+  root.updateMatrixWorld(true);
+  const ly = J.lAnkle.getWorldPosition(tmp).y, ry = J.rAnkle.getWorldPosition(tmp).y;
+  root.position.y += 0.098 - Math.min(ly, ry);
+}
+
+// ---------- exploded view ----------
+// Each armor piece slides out from where it sits, like the parts diagram in the manual.
+const pieces = tagged.armor.map(o => ({ o, home: o.position.clone() }));
+const center = new THREE.Vector3(), wp = new THREE.Vector3(), dir = new THREE.Vector3(), q = new THREE.Quaternion();
+let explodeTarget = 0, explode = 0;
+function applyExplode(amount) {
+  for (const p of pieces) p.o.position.copy(p.home);
+  if (amount < 0.001) return;
+  root.updateMatrixWorld(true);
+  J.torso.getWorldPosition(center); center.y += 0.3;
+  for (const p of pieces) {
+    if (p.o.userData.dir) {                           // a chosen direction, in the parent's space
+      dir.copy(p.o.userData.dir);
+    } else {                                          // otherwise straight away from the chest
+      p.o.parent.localToWorld(wp.copy(p.home));
+      dir.subVectors(wp, center).normalize();
+      p.o.parent.getWorldQuaternion(q).invert();
+      dir.applyQuaternion(q);
+    }
+    p.o.position.addScaledVector(dir, amount * 0.35);
+  }
+}
+
+// ---------- thunder effect ----------
+const boltMat = new THREE.LineBasicMaterial({ color: new THREE.Color(12, 10, 4) })   // brighter than white, so it blooms;
+const bolts = [];
+for (let i = 0; i < 4; i++) {
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 3), 3));
+  const line = new THREE.Line(geo, boltMat); line.visible = false; hb.add(line); bolts.push(line);
+}
+const zap = new THREE.PointLight(0xffd24a, 0, 3);
+zap.position.set(0, 1.6, 0); hb.add(zap);
+let thunder = false, boltTimer = 0;
+function updateThunder(dt, t) {
+  M.gem.emissiveIntensity = thunder ? 14 + Math.sin(t * 18) * 5 : 6;
+  zap.intensity = thunder ? 2 + Math.random() * 3 : 0;
+  boltTimer -= dt;
+  if (boltTimer > 0) return;
+  boltTimer = 0.07;
+  for (const line of bolts) {
+    line.visible = thunder && tagged.weapon[0].visible && Math.random() < 0.8;
+    if (!line.visible) continue;
+    const p = line.geometry.attributes.position;
+    let x = 0, z = 0;
+    for (let k = 0; k < 12; k++) {
+      x += (Math.random() - 0.5) * 0.09; z += (Math.random() - 0.5) * 0.09;
+      p.setXYZ(k, x, 1.1 + k * 0.08, z);
+    }
+    p.needsUpdate = true;
+  }
+}
+
+// ---------- UI ----------
+function toggle(id, fn) {
+  const b = document.getElementById(id);
+  b.onclick = () => { b.classList.toggle('on'); fn(b.classList.contains('on')); };
+  return b;
+}
+const armorBtn = toggle('tArmor', on => tagged.armor.forEach(m => m.visible = on));
+toggle('tWeapons', on => tagged.weapon.forEach(m => m.visible = on));
+toggle('tThunder', on => thunder = on);
+let baseOn = true;
+toggle('tBase', on => baseOn = on);
+toggle('tSpin', on => controls.autoRotate = on);
+const slider = document.getElementById('explode');
+slider.oninput = () => explodeTarget = +slider.value;
+
+// smooth camera moves for the view buttons
+let fly = null;
+function flyTo(pos, tgt = HOME_TARGET) {
+  fly = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos.clone(), t1: tgt.clone(), k: 0 };
+}
+const D = 4.4;
+const VIEWS = {
+  front: [0, 1.1, D], back: [0, 1.1, -D], left: [D, 1.1, 0], right: [-D, 1.1, 0],
+  top: [0.01, D + 1, 0.01], below: [0.01, -D + 1.6, 0.6],
+};
+document.querySelectorAll('[data-view]').forEach(b =>
+  b.onclick = () => flyTo(new THREE.Vector3(...VIEWS[b.dataset.view])));
+document.getElementById('reset').onclick = () => flyTo(HOME_POS);
+controls.addEventListener('start', () => fly = null);
+
+addEventListener('keydown', e => {
+  const n = parseInt(e.key);
+  if (n >= 1 && n <= poseButtons.length) setPose(Object.keys(POSES)[n - 1]);
+  if (e.key === 'a' || e.key === 'A') armorBtn.click();
+  if (e.key === 'e' || e.key === 'E') { slider.value = explodeTarget = explodeTarget > 0.5 ? 0 : 1; }
+  if (e.key === 'r' || e.key === 'R') flyTo(HOME_POS);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- loop ----------
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  const k = 1 - Math.exp(-dt * 6);
+  for (const [name, rot] of Object.entries(target)) {
+    const r = J[name].rotation;
+    r.x += (rot[0] - r.x) * k; r.y += (rot[1] - r.y) * k; r.z += (rot[2] - r.z) * k;
+  }
+  J.torso.rotation.x += Math.sin(t * 1.6) * 0.0008;   // gentle breathing
+  groundFeet();
+  explode += (explodeTarget - explode) * k;
+  applyExplode(explode);
+  updateThunder(dt, t);
+
+  if (fly) {
+    fly.k = Math.min(1, fly.k + dt * 1.6);
+    const e = fly.k * fly.k * (3 - 2 * fly.k);
+    camera.position.lerpVectors(fly.p0, fly.p1, e);
+    controls.target.lerpVectors(fly.t0, fly.t1, e);
+    if (fly.k >= 1) fly = null;
+  }
+  controls.update();
+  base.visible = baseOn && camera.position.y > 0.02;   // hide the base when looking from underneath
+  composer.render();
+});
+</script>
+</body>
+</html>
