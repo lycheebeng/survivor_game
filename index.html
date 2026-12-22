@@ -188,20 +188,24 @@ const HOME_CHANCE = 0.6;    // share of spawns that are the map's own element
 // ---------- Stages: a map with an arena is played as timed stages instead of waves ----------
 // `wave` counts them (1, 2, 3, then 4 = the boss). At 0:00 a gate opens and you must run to it; see openExit().
 const STAGES = 3, STAGE_LENGTH = 120;        // seconds per stage
-const STAGE_EVOLVED = [0, 0, 0.12, 0.25, 0.3]; // chance of an evolved monster, by stage
-const STAGE_HP = [0, 1, 0.22, 0.45, 1.1];      // monster HP times this, by stage: low in stage 2, where the crowd (SPAWN) grows faster than your damage cards
+const STAGE_EVOLVED = { volcano: [0, 0, 0, 0, 0] }; // chance of an evolved monster, by map and stage: the Volcano has none, later arenas mix them in
+const STAGE_HP = [0, 0.7, 0.14, 0.2, 0.6];      // monster HP times this, by stage: low in stage 2, where the crowd (SPAWN) grows faster than your damage cards
+const STAGE_PAY = [1, 1, 1.24, 1.5, 1];        // XP and coin chance of a kill times this, by stage: later stages pay more
 const MINI_AT = [[], [60], [60], [45, 80], []];  // when mini-bosses arrive (seconds into each stage)
-const MINI = { hp: 6, r: 1.8, dmg: 1.5, speed: 60, xp: 10 }; // hp, size and damage are times a normal evolved monster's
+const MINI = { hp: 14, r: 2.5, dmg: 1.5, speed: 60, xp: 10, reach: 1.6 }; // hp, size, damage and attack size (reach) are times what its species has
 const SWARM = { every: 0.15, speed: 1.6 };   // while a gate is open: seconds between spawns, and how much faster they chase
 const COINS = { chance: 0.35, small: 1, evolved: 3, pile: 5 };          // chance that a monster drops a coin, what it is worth, and how many evolved coins a mini-boss drops
 const BONUS = { stage: 10, minis: 10, quick: 10, quickTime: 15 };        // on the "Stage complete" card: per stage number, all mini-bosses beaten, out within quickTime seconds
 // The shop between stages. You see 4 of these 7; every buy of the same item adds half its first price.
+const GAIN = { hp: 20, power: 0.15, haste: 0.08, speed: 0.08 }; // what the shop gives: more max HP, damage and speed, shorter cooldowns
+const CARD_SHARE = 0.5;                                        // a level-up card is free, so it gives this share of the shop's amount
+const pct = n => `${+(n * 100).toFixed(1)}%`;
 const WARES = [
-  { name: 'Max HP',   cost: 35, text: 'Max HP +20, heal 20',        buy: () => { player.maxHp += 20; heal(20); } },
-  { name: 'Attack',   cost: 50, text: 'All attacks +15% damage',    buy: () => stats.power *= 1.15 },
+  { name: 'Max HP',   cost: 35, text: `Max HP +${GAIN.hp}, heal ${GAIN.hp}`, buy: () => { player.maxHp += GAIN.hp; heal(GAIN.hp); } },
+  { name: 'Attack',   cost: 50, text: `All attacks +${pct(GAIN.power)} damage`, buy: () => stats.power *= 1 + GAIN.power },
   { name: 'Defence',  cost: 45, text: 'Take 10% less damage',       buy: () => stats.taken *= 0.9 },
-  { name: 'Speed',    cost: 30, text: 'Move speed +8%',             buy: () => player.speed *= 1.08 },
-  { name: 'Cooldown', cost: 50, text: 'Attack and skill cooldowns -8%', buy: () => stats.haste *= 0.92 },
+  { name: 'Speed',    cost: 30, text: `Move speed +${pct(GAIN.speed)}`, buy: () => player.speed *= 1 + GAIN.speed },
+  { name: 'Cooldown', cost: 50, text: `Attack and skill cooldowns -${pct(GAIN.haste)}`, buy: () => stats.haste *= 1 - GAIN.haste },
   { name: 'Magnet',   cost: 20, text: 'Coins fly to you from 50% further away', buy: () => stats.magnet *= 1.5 },
   { name: 'Heal',     cost: 25, text: 'Heal 40% of your max HP',    buy: () => heal(player.maxHp * 0.4), ok: () => player.hp < player.maxHp },
 ];
@@ -571,10 +575,10 @@ function startRun(starterId, mapId) {
   starter = starterId; map = mapId; arena = ARENAS[mapId] || null;
   const start = arena ? arenaStart(arena) : { x: 0, y: 0 };
   player = { cls: CLASSES.wizard, x: start.x, y: start.y, r: 12, hp: 100, maxHp: 100, speed: 170, level: 1, xp: 0, hurtCd: 0,
-             dirX: 1, dirY: 0, walked: 0, moving: false, lavaCd: 0, dashLeft: 0, dashCd: 0, dashVx: 0, dashVy: 0, armorLeft: 0,
+             dirX: 1, dirY: 0, walked: 0, moving: false, lavaCd: 0, dashLeft: 0, dashCd: 0, dashVx: 0, dashVy: 0, kx: 0, ky: 0, armorLeft: 0,
              faceX: 1, faceY: 0, faceTime: 0, magic: '#fff', hurt: 0 }; // where he attacks, how long he keeps facing it, the colour his book glows, hurt flash
   team = [makeMember(starterId, TIERS[SPECIES[starterId].type][0])];
-  enemies = []; shots = []; pickups = []; texts = []; effects = []; zones = []; timers = []; pickerQueue = []; parts = []; marks = []; quake = { amp: 0, at: -1e9 }; freezeUntil = 0;
+  enemies = []; shots = []; pickups = []; texts = []; effects = []; zones = []; timers = []; pickerQueue = []; parts = []; marks = []; quake = { amp: 0, at: -1e9 }; freezeUntil = 0; clearFoeAttacks();
   stats = { power: 1, haste: 1, range: 1, multishot: 1, pierce: 0, taken: 1, magnet: 1 }; // taken = share of the damage that gets through
   time = 0; boss = null; exit = lastExit = null; coins = 0; coinAt = -9; room = null; bought = {}; orbs = { fire: 0, water: 0, air: 0, earth: 0 };
   poolSalt = Math.floor(random() * 2 ** 31); // a new pool layout each run
@@ -599,7 +603,7 @@ function startWave(n) {
 function startBreak() {
   state = 'WAVE_BREAK';
   breakLeft = BREAK_LENGTH;
-  enemies = []; shots = [];
+  enemies = []; shots = []; clearFoeAttacks();
   player.hp = Math.min(player.maxHp, player.hp + player.maxHp * 0.3);
   if (arena) { banner = null; openStageCard(); } // the card says it all
   else { showBanner(`Wave ${wave} cleared! +30% HP`); openReward(); }
@@ -614,7 +618,7 @@ function touches(o, gate) { // is the circle o against this gate or floor pad?
   return Math.max(Math.abs(o.x - gate.x) - gate.w / 2, 0) ** 2 + Math.max(Math.abs(o.y - gate.y) - gate.h / 2, 0) ** 2 <= (o.r + 2) ** 2;
 }
 function clearField() { // moving to another place: nothing on the ground or in the air comes along
-  zones = []; timers = []; marks = []; pickups = []; shots = []; effects = []; parts = []; texts = []; player.dashLeft = 0;
+  zones = []; timers = []; marks = []; pickups = []; shots = []; effects = []; parts = []; texts = []; player.dashLeft = 0; clearFoeAttacks();
 }
 function leaveStage() { // through the gate: the swarm and any coins still on the floor are left behind
   clearField(); startBreak(); enterRoom();
@@ -664,7 +668,7 @@ function openShop() { // the normal popup; it opens again after each buy, until 
 }
 function heal(hp) { player.hp = Math.min(player.maxHp, player.hp + hp); }
 function useRevive() { // up again, with the crowd thrown back and a moment of safety
-  player.revive = 'used'; player.hp = Math.round(player.maxHp * REVIVE.hp); player.hurtCd = player.lavaCd = REVIVE.safe;
+  clearFoeAttacks(); player.revive = 'used'; player.hp = Math.round(player.maxHp * REVIVE.hp); player.hurtCd = player.lavaCd = REVIVE.safe;
   for (const e of enemies) {
     const dx = e.x - player.x, dy = e.y - player.y, d = Math.hypot(dx, dy) || 1;
     if (e.boss || d > REVIVE.push) continue;
@@ -798,14 +802,15 @@ function pickSkill(type, slot) { // the new creature takes team[slot] and its ke
 }
 
 // ---------- Upgrade draft ----------
+const CARD = { hp: GAIN.hp * CARD_SHARE, power: GAIN.power * CARD_SHARE, haste: GAIN.haste * CARD_SHARE, speed: GAIN.speed * CARD_SHARE };
 const UPGRADES = [
-  { name: 'Power',        text: 'All attacks +20% damage',     apply: () => stats.power *= 1.2 },
-  { name: 'Haste',        text: 'Attack cooldowns -12%',       apply: () => stats.haste *= 0.88 },
+  { name: 'Power',        text: `All attacks +${pct(CARD.power)} damage`, apply: () => stats.power *= 1 + CARD.power },
+  { name: 'Haste',        text: `Attack cooldowns -${pct(CARD.haste)}`, apply: () => stats.haste *= 1 - CARD.haste },
   { name: 'Long Reach',   text: 'Attack range +15%',           apply: () => stats.range *= 1.15 },
   { name: 'Split Shot',   text: '+1 projectile per attack',    apply: () => stats.multishot++,   ok: () => stats.multishot < 4 },
   { name: 'Piercing',     text: 'Shots pass through +1 enemy', apply: () => stats.pierce++,      ok: () => stats.pierce < 3 },
-  { name: 'Swift Feet',   text: 'Move speed +12%',             apply: () => player.speed *= 1.12 },
-  { name: 'Vitality',     text: 'Max HP +15, heal 40',         apply: () => { player.maxHp += 15; player.hp = Math.min(player.maxHp, player.hp + 40); } },
+  { name: 'Swift Feet',   text: `Move speed +${pct(CARD.speed)}`, apply: () => player.speed *= 1 + CARD.speed },
+  { name: 'Vitality',     text: `Max HP +${CARD.hp}, heal ${CARD.hp}`, apply: () => { player.maxHp += CARD.hp; heal(CARD.hp); } },
 ];
 
 const rollChoices = () => shuffle(UPGRADES.filter(u => !u.ok || u.ok())).slice(0, 3);
@@ -851,39 +856,128 @@ function gainXp(v) {
   if (player.xp >= need) { player.xp -= need; player.level++; player.maxHp += HP_PER_LEVEL; heal(HP_PER_LEVEL); sfx('levelup'); openLevelUp(); }
 }
 
-// ---------- Lunges: enemies chase, stop to wind up (your warning), then leap at where you were, then catch their breath ----------
-const LUNGE =      { range: 75,  windup: 0.4, time: 0.22, speed: 400, rest: 0.5, wait: [1.5, 3] }; // range is from its edge; times in seconds
-const BOSS_LUNGE = { range: 260, windup: 0.8, time: 0.5,  speed: 600, rest: 1.0, wait: [3, 5] };
+// ---------- Monster attacks: chase, stop to wind up (your warning), attack, then catch their breath ----------
+// One row per way of attacking. range is from the monster's edge; times in seconds; wait = pause before the next one
+const ATTACKS = {
+  leap: { range: 75, windup: 0.4, time: 0.22, speed: 400, rest: 0.5, wait: [1.5, 3] }, // jumps at where you were
+  spit: { range: 260, windup: 0.5, time: 0, speed: 130, rest: 0.6, wait: [3, 5], // speed is the shot's: slower than you walk (170)
+          hold: 220, back: 150, r: 7, life: 3, dmg: 0.5, fan: 0.45 }, // stands `hold` away and backs off inside `back`; evolved: 3 shots, `fan` radians apart
+  swoop: { range: 200, windup: 0.5, time: 0.6, speed: 420, rest: 0.7, wait: [2, 4], orbit: 160 }, // circles you `orbit` away, then flies right past you
+  slam: { range: 40, windup: 0.7, time: 0, speed: 0, rest: 0.9, wait: [1.5, 3], r: 70, dmg: 1.3 }, // hits everything within r of itself
+};
+const STYLE = { fire: 'leap', water: 'spit', air: 'swoop', earth: 'slam' };  // which attack each element uses
+const PACE = { fire: 1.25, water: 1, air: 1, earth: 0.75 };                 // walking speed times this
+const TOUGH = { earth: 1.3 };                                               // HP times this
+const HIT_GROWS = { arena: 20, open: 50 };                                   // seconds until a monster hits for 1 more; slower on the endless maps, which have no shop
+const BOSS_LUNGE = { range: 260, windup: 0.8, time: 0.5, speed: 600, rest: 1.0, wait: [3, 5] };
+const GALE_PUSH = 420;    // how hard an evolved swoop throws you: about 70px
+const RING = { max: 180, speed: 220, width: 10, dmg: 0.8 }; // an evolved slam: a ring that runs outward from it; dash through
+const TRAIL = { r: 14, gap: 18, life: 2, dmg: 0.5 };         // an evolved leap drops a fire every `gap` px
 const LUNGE_BREAK = 200;  // a push at least this strong cancels a wind-up
-function lungeStep(e, dt) { // moves the enemy through chase -> windup -> lunge -> rest; returns how fast it goes and which way
-  const L = e.boss ? BOSS_LUNGE : LUNGE, d = Math.hypot(player.x - e.x, player.y - e.y);
-  if (e.mode === 'chase') {
-    e.lungeCd -= dt;
-    if (e.lungeCd > 0 || d - e.r > L.range || (arena && !clearWalk(arena, e.x, e.y, player.x, player.y, 0))) {
-      // The slow boss speeds up past 200px, so it keeps up with you about 325px away, inside your range
-      return { speed: e.boss ? e.speed + Math.max(0, d - 200) : e.speed, ang: chaseAngle(e) };
-    }
-    e.mode = 'windup'; e.modeLeft = L.windup;
-    if (e.boss) sfx('growl', 0.5);
+const MAX_ATTACKERS = 6;  // at most this many shoot, swoop or slam at once; leaps and mini-bosses don't count
+const PACK = { size: 2, range: 120, delay: 0.15 }; // when a fire monster leaps, this many others this close leap just after it
+
+let foeShots = [];  // monsters' shots in the air: { x, y, vx, vy, r, life, dmg }
+let hazards = [];   // their attacks lying on the ground: { kind: 'ring' or 'fire', x, y, r, max, life, dmg, hit }
+function clearFoeAttacks() { foeShots = []; hazards = []; player.kx = player.ky = 0; }
+
+const isEvolved = e => !SPECIES[e.id].evolvesTo;
+const reach = e => e.mini ? MINI.reach : 1; // mini-bosses attack over a bigger area
+const attackOf = e => e.boss || exit ? 'leap' : STYLE[SPECIES[e.id].type]; // during the escape everyone only chases and leaps
+const attackRow = e => e.boss ? BOSS_LUNGE : ATTACKS[e.attack];
+const takesTurn = e => !e.boss && !e.mini && e.attack !== 'leap' && (e.mode === 'windup' || e.mode === 'lunge'); // counts for MAX_ATTACKERS
+const onScreen = e => { const c = view(); return Math.abs(e.x - c.x) < viewW() / 2 && Math.abs(e.y - c.y) < viewH() / 2; };
+
+function startAttack(e, d) { // begins a wind-up if this monster may attack now; d = distance to you
+  const kind = attackOf(e), L = e.boss ? BOSS_LUNGE : ATTACKS[kind];
+  if (e.lungeCd > 0 || d - e.r > L.range || !onScreen(e) || (arena && !clearWalk(arena, e.x, e.y, player.x, player.y, 0))) return false;
+  if (kind !== 'leap' && !e.mini && enemies.filter(takesTurn).length >= MAX_ATTACKERS) return false; // it waits its turn
+  e.attack = kind; e.trail = 0; e.mode = 'windup'; e.modeLeft = L.windup;
+  if (e.boss) sfx('growl', 0.5);
+  else if (kind === 'leap' && SPECIES[e.id].type === 'fire' && !e.called) callPack(e);
+  return true;
+}
+function callPack(e) {
+  const near = enemies.filter(o => o !== e && !o.boss && o.hp > 0 && o.mode === 'chase' && !o.called && SPECIES[o.id].type === 'fire' && Math.hypot(o.x - e.x, o.y - e.y) < PACK.range);
+  near.sort((a, b) => Math.hypot(a.x - e.x, a.y - e.y) - Math.hypot(b.x - e.x, b.y - e.y));
+  for (const o of near.slice(0, PACK.size)) { o.called = true; o.lungeCd = Math.min(o.lungeCd, PACK.delay); } // a called one calls nobody
+}
+function walk(e, d) { // how fast it goes, and which way, while it isn't attacking
+  // The slow boss speeds up past 200px, so it keeps up with you about 325px away, inside your range
+  const ang = chaseAngle(e), kind = attackOf(e), L = ATTACKS[kind];
+  if (kind === 'leap' || (arena && !clearWalk(arena, e.x, e.y, player.x, player.y, 0))) return { speed: e.boss ? e.speed + Math.max(0, d - 200) : e.speed, ang };
+  if (kind === 'spit' && d < L.hold) return { speed: d < L.back ? e.speed * 0.7 : 0, ang: ang + Math.PI };
+  if (kind === 'swoop' && d < L.orbit + 60) { // round you, drifting in or out until it is `orbit` away
+    const pull = Math.max(-1, Math.min(1, (d - L.orbit) / 60));
+    return { speed: e.speed, ang: Math.atan2(Math.cos(ang) * e.side + Math.sin(ang) * pull, -Math.sin(ang) * e.side + Math.cos(ang) * pull) };
   }
+  return { speed: e.speed, ang };
+}
+function release(e) { // the warning of a spit is over: here it comes
+  const L = ATTACKS[e.attack];
+  if (e.attack === 'spit') {
+    for (const k of isEvolved(e) ? [-1, 0, 1] : [0]) {
+      const a = e.lungeAng + k * L.fan, ux = Math.cos(a), uy = Math.sin(a);
+      foeShots.push({ x: e.x + ux * e.r, y: e.y + uy * e.r, vx: ux * L.speed, vy: uy * L.speed, r: L.r * reach(e), life: L.life, dmg: e.dmg * L.dmg });
+    }
+    sfx('bolt', 0.12);
+  } else { // slam
+    const r = L.r * reach(e);
+    if (circlesHit({ x: e.x, y: e.y, r }, player)) hurtPlayer(e.dmg * L.dmg);
+    if (isEvolved(e)) hazards.push({ kind: 'ring', x: e.x, y: e.y, r, max: RING.max * reach(e), life: 9, dmg: e.dmg * RING.dmg, hit: false });
+    effects.push({ x: e.x, y: e.y, r, life: 0.35, max: 0.35, color: '#c9a878', soft: true }); burst(e.x, e.y + e.r, ['#8a7355', '#c9b48e', '#5a4a38'], 12, 260, 0.45);
+    if (onScreen(e)) shake(3); sfx('rockthrow_hit', 0.25);
+  }
+}
+function moveFoeAttacks(dt) {
+  for (const s of foeShots) {
+    s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+    if (player.dashLeft <= 0 && circlesHit(s, player)) { hurtPlayer(s.dmg); s.life = 0; } // a dash goes right through it
+  }
+  foeShots = foeShots.filter(s => s.life > 0);
+  for (const h of hazards) {
+    h.life -= dt;
+    if (h.kind === 'ring') {
+      h.r = Math.min(h.max, h.r + RING.speed * dt); if (h.r >= h.max) h.life = 0;
+      const off = Math.abs(Math.hypot(player.x - h.x, player.y - h.y) - h.r);
+      if (!h.hit && off < RING.width / 2 + player.r && hurtPlayer(h.dmg)) h.hit = true;
+    } else if (circlesHit(h, player)) hurtPlayer(h.dmg);
+  }
+  hazards = hazards.filter(h => h.life > 0);
+}
+function attackStep(e, dt) { // moves the monster through chase -> windup -> lunge -> rest; returns how fast it goes and which way
+  const d = Math.hypot(player.x - e.x, player.y - e.y);
+  if (exit && e.attack !== 'leap') stopLunge(e); // a gate opened during its warning
+  if (e.mode === 'chase') { e.lungeCd -= dt; if (!startAttack(e, d)) return walk(e, d); }
+  const L = attackRow(e);
   e.modeLeft -= dt;
   if (e.mode === 'windup' && e.modeLeft > L.windup * 0.4) e.lungeAng = Math.atan2(player.y - e.y, player.x - e.x); // then the aim locks: step aside!
   if (e.modeLeft <= 0) {
-    if (e.mode === 'windup') { e.mode = 'lunge'; e.modeLeft = L.time; }
+    if (e.mode === 'windup' && !L.time) { release(e); e.mode = 'rest'; e.modeLeft = L.rest; }
+    else if (e.mode === 'windup') { e.mode = 'lunge'; e.modeLeft = L.time; }
     else if (e.mode === 'lunge') { e.mode = 'rest'; e.modeLeft = L.rest; }
-    else { e.mode = 'chase'; e.lungeCd = rand(...L.wait); }
+    else { e.mode = 'chase'; e.called = false; e.lungeCd = rand(...L.wait); }
   }
   return { speed: e.mode === 'lunge' ? L.speed : 0, ang: e.lungeAng };
 }
-
-// ---------- Spawning ----------
-function pickSpawnSpecies() {
-  const base = baseOf(random() < HOME_CHANCE ? MAPS[map].type : pick(TYPES));
-  return random() < (arena ? STAGE_EVOLVED : EVOLVED_CHANCE)[wave] ? SPECIES[base].evolvesTo : base;
+function hurtPlayer(dmg, big = false) { // every hit from a monster goes through here; false if you were safe
+  if (player.hurtCd > 0 || player.dashLeft > 0) return false;
+  dmg *= (player.armorLeft > 0 ? ARMOR_TAKEN : 1) * stats.taken;
+  player.hp -= dmg; player.hurtCd = 0.5; player.hurt = 0.35;
+  shake(big ? 9 : 5); freeze(0.06); sfx('hurt', 0.5); burst(player.x, player.y, ['#ff5a4a', '#a01818'], 10, 200);
+  addText(player.x, player.y - 20, '-' + Math.round(dmg), '#f55', 0.8);
+  return true;
 }
 
-function spawnMini() { // a stage's mini-boss: big, evolved and tough, with its own health bar
-  const id = pickSpawnSpecies(), e = spawnEnemy(SPECIES[id].evolvesTo || id);
+// ---------- Spawning ----------
+const evolvedChance = () => arena && STAGE_EVOLVED[map] || EVOLVED_CHANCE; // this map's row
+function pickSpawnSpecies() {
+  const base = baseOf(random() < HOME_CHANCE ? MAPS[map].type : pick(TYPES));
+  return random() < evolvedChance()[wave] ? SPECIES[base].evolvesTo : base;
+}
+
+function spawnMini() { // a stage's mini-boss: big and tough, with its own health bar; evolved on maps that have evolved monsters
+  const id = pickSpawnSpecies(), e = spawnEnemy(evolvedChance().some(c => c > 0) && SPECIES[id].evolvesTo || id);
   e.mini = true; e.hp = e.maxHp = SPECIES[e.id].hp * (1 + time / 90) * MINI.hp;
   e.r *= MINI.r; e.dmg *= MINI.dmg; e.speed = MINI.speed;
   showBanner(`A huge ${SPECIES[e.id].name} is coming!`); sfx('growl', 0.5);
@@ -895,12 +989,12 @@ function spawnEnemy(id, isBoss = false) {
   const s = SPECIES[id];
   let x = player.x + Math.cos(ang) * dist, y = player.y + Math.sin(ang) * dist;
   if (arena) ({ x, y } = arenaSpawnPoint(arena, view(), viewW(), viewH(), s.r * (isBoss ? 3 : MINI.r)));
-  const hp = s.hp * (1 + time / 90) * (isBoss ? BOSS_HP_MULT : (wave === 1 ? WAVE1_HP : 1) * (arena ? STAGE_HP[wave] : 1));
+  const hp = s.hp * (1 + time / 90) * (isBoss ? BOSS_HP_MULT : (TOUGH[s.type] || 1) * (wave === 1 ? WAVE1_HP : 1) * (arena ? STAGE_HP[wave] : 1));
   const e = { id, boss: isBoss, x, y,
               r: s.r * (isBoss ? 3 : 1), hp, maxHp: hp,
-              speed: isBoss ? 45 : (rand(55, 85) + time / 10) * (wave === 1 ? WAVE1_SPEED : 1),
-              dmg: (8 + time / 20) * (isBoss ? 2.5 : 1), flash: 0, kx: 0, ky: 0, slowUntil: 0, slowBy: 1, stunUntil: -9,
-              mode: 'chase', modeLeft: 0, lungeCd: rand(0, 1.5), lungeAng: 0, phase: Math.random() * 6 };
+              speed: isBoss ? 45 : (rand(55, 85) + time / 10) * (wave === 1 ? WAVE1_SPEED : 1) * PACE[s.type],
+              dmg: isBoss ? 20 + time / 8 : 8 + time / (arena ? HIT_GROWS.arena : HIT_GROWS.open), flash: 0, kx: 0, ky: 0, slowUntil: 0, slowBy: 1, stunUntil: -9,
+              mode: 'chase', attack: 'leap', called: false, modeLeft: 0, lungeCd: rand(0, 1.5), lungeAng: 0, trail: 0, side: random() < 0.5 ? 1 : -1, phase: Math.random() * 6 };
   enemies.push(e);
   return e;
 }
@@ -935,6 +1029,7 @@ function update(dt) {
     const wade = MAPS[map].pool === 'shallow' && inPool(player.x, player.y) ? SHALLOW_SLOW : 1;
     mx = dx / len * player.speed * wade * dt; my = dy / len * player.speed * wade * dt;
   }
+  mx += player.kx * dt; my += player.ky * dt; player.kx -= player.kx * Math.min(1, 6 * dt); player.ky -= player.ky * Math.min(1, 6 * dt); // a push from a gale fades out
   if (!arena) { player.x += mx; player.y += my; }
   else { // in an arena, move in steps of at most 8px and slide off walls after each, so even a dash can't pass through one
     const n = Math.ceil(Math.hypot(mx, my) / 8);
@@ -1046,26 +1141,25 @@ function update(dt) {
     if (e.hp <= 0) continue;
     const stunned = time < e.stunUntil; // earth stun: it can still be pushed, but it doesn't walk, lunge or hurt you
     const slow = stunned ? 0 : time < e.slowUntil ? e.slowBy : 1; // water slow: it walks, winds up and lunges in slow motion
-    let { speed, ang: a } = lungeStep(e, dt * slow);
+    let { speed, ang: a } = attackStep(e, dt * slow);
     speed *= slow;
     if (exit && e.mode === 'chase') speed *= SWARM.speed;
     if (MAPS[map].pool === 'shallow' && SPECIES[e.id].type === 'water' && inPool(e.x, e.y)) speed *= SHALLOW_WATER_BOOST;
     e.x += (Math.cos(a) * speed + e.kx) * dt;
     e.y += (Math.sin(a) * speed + e.ky) * dt;
+    if (e.mode === 'lunge' && !e.boss && isEvolved(e) && SPECIES[e.id].type === 'fire' && (e.trail -= speed * dt) <= 0) {
+      e.trail += TRAIL.gap; hazards.push({ kind: 'fire', x: e.x, y: e.y, r: TRAIL.r, max: TRAIL.life, life: TRAIL.life, dmg: e.dmg * TRAIL.dmg });
+    }
     e.kx -= e.kx * Math.min(1, 6 * dt); e.ky -= e.ky * Math.min(1, 6 * dt); // air knockback fades out
     if (wind.left > 0) { e.x += wind.vx * dt; e.y += wind.vy * dt; }
     if (MAPS[map].pool === 'rock') pushOutOfRocks(e);
     if (arena) pushOutOfSolid(arena, e); // enemies walk round walls and landmarks, but straight over lava
     e.flash -= dt;
     if (stunned || !circlesHit(e, player)) continue;
-    if (player.hurtCd <= 0 && player.dashLeft <= 0) {
-      const dmg = e.dmg * (player.armorLeft > 0 ? ARMOR_TAKEN : 1) * stats.taken;
-      player.hp -= dmg; player.hurtCd = 0.5; player.hurt = 0.35;
-      shake(e.boss ? 9 : 5); freeze(0.06); sfx('hurt', 0.5); burst(player.x, player.y, ['#ff5a4a', '#a01818'], 10, 200);
-      addText(player.x, player.y - 20, '-' + Math.round(dmg), '#f55', 0.8);
-    }
+    if (hurtPlayer(e.dmg, e.boss) && e.mode === 'lunge' && e.attack === 'swoop' && isEvolved(e)) { player.kx = Math.cos(e.lungeAng) * GALE_PUSH; player.ky = Math.sin(e.lungeAng) * GALE_PUSH; }
   }
   enemies = enemies.filter(e => e.hp > 0);
+  moveFoeAttacks(dt);
 
   // XP gems, or coins in an arena: pulled in when close, and from anywhere during a break
   const magnet = state === 'WAVE_BREAK' ? Infinity : 90 * stats.magnet;
@@ -1124,7 +1218,7 @@ function deathLook(e, p) { // the body is thrown back and breaks up, and leaves 
 function dropLoot(e) {
   if (e.boss || exit && !e.mini) return; // once the gate is open the swarm gives nothing, so staying behind is no way to farm
   const evolved = !SPECIES[e.id].evolvesTo;
-  const xp = e.mini ? MINI.xp : evolved ? 3 : 1;
+  const xp = e.mini ? MINI.xp : (evolved ? 3 : 1) * (arena ? STAGE_PAY[wave] : 1);
   if (arena) { player.xp += xp; dropCoins(e, evolved); } // no gems here: XP comes at once, update() opens the level-up
   else pickups.push({ x: e.x, y: e.y, r: 5, v: xp });
 }
@@ -1133,7 +1227,7 @@ function dropCoins(e, evolved) {
   if (e.mini) { // a pile, spread out a little
     stageLog.minis++;
     for (let i = 0; i < COINS.pile; i++) { const a = i / COINS.pile * Math.PI * 2; pickups.push({ x: e.x + Math.cos(a) * 18, y: e.y + Math.sin(a) * 18, r: 6, v: COINS.evolved, coin: true }); }
-  } else if (wave < lastWave() && random() < COINS.chance) // not in the boss stage: it has no timer, so it would be a money farm
+  } else if (wave < lastWave() && random() < COINS.chance * STAGE_PAY[wave]) // not in the boss stage: it has no timer, so it would be a money farm
     pickups.push({ x: e.x, y: e.y, r: 6, v: evolved ? COINS.evolved : COINS.small, coin: true });
 }
 
@@ -1213,6 +1307,9 @@ function draw() {
 
   // From here on things glow: they are drawn on top of the darkness
   for (const p of pickups) { if (p.coin) { drawCoin(p.x, p.y, p.v > 1 ? 7 : 5, time * 5 + p.x); continue; } glowAt(p.x, p.y, 16, p.v > 1 ? '#c6f' : '#7ef', 0.5); ctx.fillStyle = p.v > 1 ? '#e2a8ff' : '#b8f6ff'; ctx.beginPath(); ctx.moveTo(p.x, p.y - 5); ctx.lineTo(p.x + 3.5, p.y); ctx.lineTo(p.x, p.y + 5); ctx.lineTo(p.x - 3.5, p.y); ctx.fill(); }
+  for (const e of enemies) if (e.mode === 'windup' && e.attack === 'spit') drawMouth(e);
+  for (const h of hazards) drawHazard(h);
+  for (const s of foeShots) { glowAt(s.x, s.y, s.r * 3.5, '#ff4030', 0.45); foeBall(s.x, s.y, s.r); }
   for (const p of shots) { // skill shots use their sprite, turned the way they fly; basic shots look the way the class says
     const fx = p.style.fx, flame = fx === 'flamethrower'; // flames don't turn, and grow as they age
     if (fx && deep) continue;
@@ -1229,9 +1326,9 @@ function draw() {
       continue;
     }
     if (!f.fx) { // shockwave ring: grows fast then slows down (ease-out) while it fades
-      const k = 1 - f.life / 0.25, r = f.r * (0.2 + 0.8 * (1 - (1 - k) ** 3));
-      ctx.globalAlpha = f.life / 0.25 * 0.35; ctx.strokeStyle = f.color; ctx.lineWidth = f.soft ? 4 : 9; ctx.beginPath(); ctx.ellipse(f.x, f.y, r, r * (deep ? 0.76 : 1), 0, 0, Math.PI * 2); ctx.stroke();
-      ctx.globalAlpha = f.life / 0.25 * (f.soft ? 0.5 : 1); ctx.strokeStyle = '#fff3d8'; ctx.lineWidth = f.soft ? 1 : 2; ctx.stroke();
+      const left = f.life / (f.max || 0.25), r = f.r * (0.2 + 0.8 * (1 - left ** 3)); // left: 1 when new, 0 when gone
+      ctx.globalAlpha = left * 0.35; ctx.strokeStyle = f.color; ctx.lineWidth = f.soft ? 4 : 9; ctx.beginPath(); ctx.ellipse(f.x, f.y, r, r * (deep ? 0.76 : 1), 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = left * (f.soft ? 0.5 : 1); ctx.strokeStyle = '#fff3d8'; ctx.lineWidth = f.soft ? 1 : 2; ctx.stroke();
       continue;
     }
     if (deep || !FX[f.fx]) continue;
@@ -1285,6 +1382,8 @@ function drawLight(VW, VH, pools, deep) {
   lamp(player.x, player.y, 330, '#fff', 0.5); lamp(player.x, player.y, 170, '#ffe9cf', 0.4);
   for (const e of enemies) lamp(e.x, e.y, e.r * 5, '#fff', 0.4); // so you can always read what is coming
   for (const p of shots) lamp(p.x, p.y, 95, TYPE_COLOR[p.type], 0.5);
+  for (const h of hazards) h.kind === 'fire' ? lamp(h.x, h.y, 60, '#ff8a40', 0.5 * Math.min(1, h.life)) : lamp(h.x, h.y, h.r * 1.4, '#ffb070', 0.45);
+  for (const s of foeShots) lamp(s.x, s.y, 80, '#ff9a90', 0.5);
   for (const z of zones) lamp(z.x, z.y, z.r * 1.8, TYPE_COLOR[z.type], 0.6);
   for (const f of effects) if (!f.ghost) lamp(f.x, f.y, (f.r || f.size) * 1.3, f.flash || '#fff', 0.5 * f.life / (f.max || 0.25));
   if (deep) for (const l of fx3d.lights) lamp(l.x, l.y, l.r * 1.7, l.color, l.a); // your spells light up the ground and everyone around them
@@ -1645,13 +1744,44 @@ function drawMagic(p) { // the wizard's basic shot: a small twinkling star with 
   ctx.fill();
 }
 
-function drawWarning(e) { // the red lane an enemy is about to leap along; it fills up as the leap gets close
-  const L = e.boss ? BOSS_LUNGE : LUNGE, k = e.mode === 'windup' ? 1 - e.modeLeft / L.windup : 1, len = L.speed * L.time + e.r;
+function drawWarning(e) { // what a monster is about to do; it fills up as the attack gets close
+  if (e.attack === 'spit') return; // its mouth glows instead: drawMouth
+  if (e.attack === 'slam') { // the ground it will hit
+    const r = ATTACKS.slam.r * reach(e);
+    circle(e.x, e.y, r, 'rgba(255,40,20,.16)'); circle(e.x, e.y, r * (1 - e.modeLeft / ATTACKS.slam.windup), 'rgba(255,60,25,.26)');
+    ctx.strokeStyle = 'rgba(255,90,50,.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(e.x, e.y, r, 0, 7); ctx.stroke();
+    if (isEvolved(e)) { // a ring will follow: the dashed line is how far it runs
+      ctx.setLineDash([10, 8]); ctx.strokeStyle = 'rgba(255,210,140,.75)'; ctx.beginPath(); ctx.arc(e.x, e.y, RING.max * reach(e), 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    }
+    return;
+  }
+  const L = attackRow(e), k = e.mode === 'windup' ? 1 - e.modeLeft / L.windup : 1, len = L.speed * L.time + e.r;
   ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(e.lungeAng);
   ctx.fillStyle = 'rgba(255,40,20,.16)'; ctx.fillRect(0, -e.r, len, e.r * 2);
   ctx.fillStyle = 'rgba(255,60,25,.28)'; ctx.fillRect(0, -e.r, len * k, e.r * 2);
   ctx.restore();
 }
+
+function drawHazard(h) {
+  if (h.kind === 'fire') { // three licking flames on a scorched spot
+    ctx.globalAlpha = Math.min(1, h.life / 0.5); glowAt(h.x, h.y, h.r * 2.2, '#ff5a1a', 0.5 * ctx.globalAlpha);
+    for (let i = -1; i < 2; i++) {
+      const w = h.r * 0.42, tall = h.r * (1.5 + 0.35 * Math.sin(time * 11 + h.x + i * 2)) * (i ? 0.7 : 1), x = h.x + i * h.r * 0.55, y = h.y + h.r * 0.5;
+      for (const [k, color] of [[1, '#ff4a10'], [0.55, '#ffd35a']]) { ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(x - w * k, y); ctx.quadraticCurveTo(x - w * k, y - tall * k * 0.5, x + Math.sin(time * 9 + h.y + i) * 2, y - tall * k); ctx.quadraticCurveTo(x + w * k, y - tall * k * 0.5, x + w * k, y); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1; return;
+  }
+  // a ring of light running outward over the ground
+  const left = Math.min(1, (h.max - h.r) / 40 + 0.3);
+  ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, 7);
+  ctx.globalAlpha = 0.45 * left; ctx.strokeStyle = '#ff4a20'; ctx.lineWidth = RING.width + 6; ctx.stroke();
+  ctx.globalAlpha = left; ctx.strokeStyle = '#ffe2a0'; ctx.lineWidth = 3; ctx.stroke(); ctx.globalAlpha = 1;
+}
+function drawMouth(e) { // a spitter's warning: a ball growing at its mouth, on the side it aims at
+  const k = 1 - e.modeLeft / ATTACKS.spit.windup, x = e.x + Math.cos(e.lungeAng) * e.r, y = e.y + Math.sin(e.lungeAng) * e.r;
+  glowAt(x, y, 14 + 22 * k, '#ff4030', 0.4 + 0.5 * k); foeBall(x, y, (2 + 5 * k) * reach(e));
+}
+function foeBall(x, y, r) { circle(x, y, r + 4, '#1a0308'); circle(x, y, r + 2.5, '#ff3524'); circle(x, y, r, '#2f8dff'); circle(x - r * 0.3, y - r * 0.3, r * 0.4, '#dff2ff'); } // red rim = it hurts you
 
 function drawEnemy(e) {
   const step = Math.sin(time * 9 + e.phase), size = e.r * 3.4, up = e.mode === 'windup', leap = e.mode === 'lunge';
@@ -1669,7 +1799,7 @@ function drawEnemy(e) {
     const rim = lean?.k > 0.05 && tinted(e.id, RIM);
     if (rim) { ctx.globalAlpha = lean.k; ctx.drawImage(rim, -w / 2 - lean.x * 2.5, -h - lean.y * 2.5, w, h); ctx.globalAlpha = 1; } // peeks out behind the body
     ctx.drawImage(img, -w / 2, -h, w, h);
-    if (up) { ctx.globalAlpha = 0.25 + 0.3 * (1 - e.modeLeft / (e.boss ? BOSS_LUNGE : LUNGE).windup); const red = tinted(e.id, '#ff2a10'); if (red) ctx.drawImage(red, -w / 2, -h, w, h); }
+    if (up) { ctx.globalAlpha = 0.25 + 0.3 * (1 - e.modeLeft / attackRow(e).windup); const red = tinted(e.id, '#ff2a10'); if (red) ctx.drawImage(red, -w / 2, -h, w, h); }
     ctx.restore();
   }
   if (e.icy && !(typeof fx3d !== 'undefined' && fx3d.on)) drawFx('frozen', time / 0.2, e.x, e.y, e.r * 2.4 + 6); // Ice Shot: almost frozen
@@ -1858,16 +1988,17 @@ document.getElementById('again').onclick = showTitle;
 // ---------- Game loop: requestAnimationFrame + delta time ----------
 let last = performance.now(), paused = false;
 function frame(now) {
+  requestAnimationFrame(frame); // ask for the next frame first: if something below fails, the game loses one frame instead of stopping for good
   const dt = Math.min(0.05, (now - last) / 1000); // clamp so a background tab doesn't cause a huge jump
   last = now;
   if (!paused && now >= freezeUntil && (state === 'PLAYING' || state === 'WAVE_BREAK')) update(dt);
   draw();
-  requestAnimationFrame(frame);
 }
 
 // ---------- Test hook: lets a script (or Claude) seed, freeze, step and inspect the game without a person ----------
 // In the browser console: game.pause(); game.seed(1); game.start('emberkit'); game.skipToWave(5); game.step(60)
 window.game = {
+  ATTACKS, MINI,
   seed: n => { rngState = n >>> 0; },
   start: (starterId, mapId = neutralMap(SPECIES[starterId].type)) => startRun(starterId, mapId),
   pause: (on = true) => { paused = on; },
@@ -1876,11 +2007,11 @@ window.game = {
     return state;
   },
   skipToWave(n) { // jump ahead, with the clock moved on so enemies are as tough as they would be by then
-    enemies = []; shots = []; time = (n - 1) * (waveLength() + BREAK_LENGTH);
+    enemies = []; shots = []; clearFoeAttacks(); time = (n - 1) * (waveLength() + BREAK_LENGTH);
     startWave(n);
   },
   // Live objects, for reading: change them only to set up a test on purpose.
-  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, pickups, coins, boss, exit, stats, orbs, progress,
+  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, foeShots, hazards, pickups, coins, boss, exit, stats, orbs, progress,
                  choices: state === 'LEVEL_UP' ? currentChoices.map(u => u.name) : null }),
   isOpen, inPool, inLava: (x, y) => inLava(x, y), solidAt: (x, y) => !!arena && solidAt(arena, x, y), arenaSize: () => arena && { w: arena.w, h: arena.h }, SPECIES, SKILLS, MAPS, BASE_FORMS, MAX_TEAM,
 };

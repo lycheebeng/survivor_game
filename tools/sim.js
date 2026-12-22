@@ -1,5 +1,6 @@
 // Headless play-tester: runs the real game code from index.html with no screen, and a bot that plays
 // with the real controls (arrow keys, Q dash, W/E/R skills, number keys in popups). Not invincible.
+// It steps out of the way of shots, leaps, swoops, slams and fires it can see, and dashes through rings.
 // In the Volcano it dashes out of lava, and runs to the open gate when the stage timer ends.
 // Usage: node tools/sim.js [runs=5] [seed=1]
 // Prints one line per run, then a summary. Exit code 1 if a run crashes, a self-check fails, or runs aren't repeatable.
@@ -90,6 +91,45 @@ function playRun(env, starter, seed) {
     }
     if (best) steer(best[0], best[1], true); else steer(gate.x - player.x, gate.y - player.y);
   }
+  function dodge(player, s, wx, wy) { // when an attack is coming: the best of the 8 directions (or standing still) for the next 0.6s, or null if nothing threatens
+    // It uses only what is drawn on the screen. (wx, wy) is where it would walk anyway, and decides between equally safe ways.
+    const dangers = []; // each says whether a spot is hit t seconds from now
+    for (const h of s.hazards) {
+      const rx = h.x - player.x, ry = h.y - player.y, gap = Math.hypot(rx, ry) - h.r;
+      if (h.kind === 'fire') { if (gap < 60) dangers.push((x, y) => Math.hypot(x - h.x, y - h.y) < h.r + player.r + 4); }
+      else if (!h.hit && gap > 0 && gap < 30 && player.dashCd <= 0) return { x: rx, y: ry, dash: true }; // a ring: dash through it, towards the middle
+    }
+    for (const b of s.foeShots) if (Math.hypot(b.x - player.x, b.y - player.y) < 200) dangers.push((x, y, t) => Math.hypot(b.x + b.vx * t - x, b.y + b.vy * t - y) < b.r + player.r + 6);
+    for (const e of s.enemies) {
+      if (e.boss || e.mode !== 'windup' && e.mode !== 'lunge') continue;
+      const L = game.ATTACKS[e.attack], far = Math.hypot(e.x - player.x, e.y - player.y);
+      if (e.attack === 'slam') { const r = L.r * (e.mini ? game.MINI.reach : 1) + player.r + 6; if (far < r) dangers.push((x, y, t) => t >= Math.min(e.modeLeft, 0.5) && Math.hypot(x - e.x, y - e.y) < r); }
+      else if (L.time && (e.mode === 'lunge' || e.modeLeft <= L.windup * 0.4)) { // its aim is locked: keep out of the lane
+        const ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), len = L.speed * L.time + e.r;
+        if (far < len + 40) dangers.push((x, y) => { const along = (x - e.x) * ux + (y - e.y) * uy; return along > -e.r && along < len && Math.abs((y - e.y) * ux - (x - e.x) * uy) < e.r + player.r + 4; });
+      }
+    }
+    const near = s.enemies.filter(e => Math.hypot(e.x - player.x, e.y - player.y) < player.speed * 0.65 + e.r + player.r + 6); // the others are out of reach
+    const cost = (dx, dy, enough) => { // stops counting at `enough`: that way has lost already
+      let c = 0;
+      for (let t = 0.1; t < 0.65; t += 0.1) {
+        const x = player.x + dx * player.speed * t, y = player.y + dy * player.speed * t;
+        for (const hit of dangers) if (hit(x, y, t)) c += 2;
+        for (const e of near) if (Math.hypot(e.x - x, e.y - y) < e.r + player.r + 6) c += 2; // no walking into another one
+        if (game.solidAt(x, y) || lava && game.inLava(x, y)) c += 3;
+        if (c >= enough) return c;
+      }
+      return c;
+    };
+    const w = Math.hypot(wx, wy) || 1;
+    if (!dangers.length || !cost(wx / w, wy / w, 1)) return null; // where it was going is fine
+    let best = null, low = Infinity;
+    for (let k = -1; k < 8; k++) {
+      const dx = k < 0 ? 0 : Math.cos(k * Math.PI / 4), dy = k < 0 ? 0 : Math.sin(k * Math.PI / 4), liked = (dx * wx + dy * wy) / w * 0.5, c = cost(dx, dy, low + liked) - liked;
+      if (c < low) { low = c; best = { x: dx, y: dy, dash: false }; }
+    }
+    return best;
+  }
   const tap = k => { key(k, true); key(k, false); };
 
   game.seed(seed);
@@ -119,7 +159,10 @@ function playRun(env, starter, seed) {
       if (d < keep) { near++; const w = 1 / Math.max(20, d) ** 2; ax += dx * w; ay += dy * w; }
     }
     // run from the crowd while circling, grab gems when calm, otherwise go find fights
-    if (s.exit) { if (gate !== s.exit) mapRoute(s.exit); runToGate(player, enemies); }
+    const away = s.exit ? null : dodge(player, s, ax - ay * spin * 0.6, ay + ax * spin * 0.6);
+    if (away && away.dash) { steer(away.x, away.y, true); game.step(1); if (P().state === 'PLAYING') { tap('q'); use.Q++; } continue; }
+    if (away) steer(away.x, away.y, true);
+    else if (s.exit) { if (gate !== s.exit) mapRoute(s.exit); runToGate(player, enemies); }
     else if (near) {
       let fx = ax - ay * spin * 0.6, fy = ay + ax * spin * 0.6;
       const A = game.arenaSize();
