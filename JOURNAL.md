@@ -2,6 +2,32 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: Orb upgrades instead of orb levels
+- **What:**
+  - Orbs no longer level up or evolve from kills, and the "Train" card is gone. Level-ups offer 3 power cards (`rollChoices` `index.html:811`).
+  - The shrine now also sells orb upgrades, up to +5 per element (`ORB` `:211`, `openOrbs` `:643`): fire +20% damage, water 10% slower monsters, air +20% push, earth +0.2s stun per level. Skills made of two elements get both (`also` in `SKILLS`, `hitEnemy` `:1093`).
+  - Stunned monsters show stars (`:1619`), don't move and don't hurt you. After a stun they can't be stunned again for 1.5s. The boss can't be stunned or pushed.
+  - Each level-up gives +2 max HP and +2 HP (`HP_PER_LEVEL` `:226`).
+  - 1.2 times as many monsters every 30 seconds, on all maps (`SPAWN` `:224`), up to 10 a second.
+  - Volcano monsters have less HP in stages 2 and 3 (`STAGE_HP` `:192`): the old numbers were set for levelled-up orbs.
+- **Why:** the owner's request: orbs choose your skills, cards and coins make you stronger.
+- **Checked:** arena tests 48/48 (10 new), combat tests 10/10, `node tools/sim.js 5 1` 3/5 won (Volcano 1 of 3), no browser errors.
+- **Balance:** the bot, buying at random, wins 28 of 48 Volcano runs. Fire at +5 from the start: 17 of 24. Water 13, earth 13, air 11 of 24: no clear gain for this bot, which doesn't use the breathing room.
+- **Still open:** one of 8 forced Sea runs (Drizzlet, seed 6) ran out of time at the boss at level 5: probably too little damage, not looked into. None of 48 mixed runs did (`node tools/sim.js 12` with 1, 100, 200, 300). If water, air or earth feel weak in real play, raise their numbers in `ORB`.
+- **Skills:** test-driven-development (the new rules), verify and claude-in-chrome (after the change).
+
+## 2026-12-22: Backstage corridor and shop (slice 4)
+- **What (Volcano only):**
+  - After the "Stage complete" card you walk a red carpet: element shrine, shop, door (`maps/backstage.js`, `enterRoom` `index.html:606`, `updateRoom` `:611`). No monsters and no countdown. The door opens once you have picked an element; the shop can be skipped.
+  - The shop shows 4 of 7 items, plus Revive and Reroll (`WARES` `:198`, `SHOP` `:207`, `openShop` `:618`). Each repeat buy of an item costs more, and so does each reroll.
+  - Revive (`REVIVE` `:208`, `useRevive` `:633`): once per run you stand up at half HP, monsters are thrown back and you are safe for 2 seconds.
+  - Drawn in code: `drawPads` `:1436`, `drawShrine` `:1447`, `drawStall` `:1456`, `drawRoomLights` `:1463`.
+- **Why:** slice 4 of the arena design. Coins now have a use, and there is a rest between fights.
+- **Checked:** arena tests 38/38 (12 new), combat tests 10/10, `node tools/sim.js 5 1` 4/5 won (Volcano 1 of 2), other maps play exactly as before, no browser errors.
+- **Balance:** the bot, buying at random, wins 29 of 48 Volcano runs, and 27 of 48 with buying switched off, so random buying hardly helps. The 20 of 48 noted in slice 3 was partly luck. Prices 1.4 times higher gave 30 of 48.
+- **Still open:** a player who buys wisely gets more from the shop than the bot does. If the Volcano gets too easy, raise the costs in `WARES` or the numbers in `STAGE_HP`.
+- **Skills:** writing-plans (starting the slice), test-driven-development (the rules), verify and claude-in-chrome (after the change; found "ESCAPE!" still showing in the corridor).
+
 ## 2026-12-22: Coins and the "Stage complete" card (slice 3)
 - **What (Volcano only):**
   - Monsters sometimes drop a coin, evolved ones a bigger one, mini-bosses a pile (`COINS` `index.html:193`, `dropCoins` `:1056`). Walk near to collect. Your total is at the top right (`:1567`), with a soft new sound (`sfx/coin.wav`).

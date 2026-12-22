@@ -5,7 +5,7 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const mapFiles = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => fs.readFileSync(path.join(root, m[1]), 'utf8'));
-const peek = '\n;globalThis.__t = { spawnEnemy, dropLoot, SKILLS, coins: () => coins, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
+const peek = '\n;globalThis.__t = { spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
 
 function load({ W = 800, H = 600, maps = true } = {}) {
   const noop = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
@@ -19,7 +19,7 @@ function load({ W = 800, H = 600, maps = true } = {}) {
     console: { ...console, log() {}, assert: ok => { if (!ok) failed++; } }, Math, JSON, Set, Object, Array, String, Number, Infinity,
   };
   ctx.window = ctx; vm.createContext(ctx);
-  if (maps) for (const m of mapFiles) vm.runInContext(m, ctx);
+  if (maps) for (const m of maps === true ? mapFiles : mapFiles.filter(maps)) vm.runInContext(m, ctx);
   vm.runInContext(script + peek, ctx);
   ctx.game.press = (key, down) => handlers[down ? 'keydown' : 'keyup']({ key, repeat: false });
   return { game: ctx.game, t: ctx.__t, failedChecks: failed };
@@ -76,6 +76,24 @@ function stage(n = 1, seed = 1) { const env = load(); env.game.seed(seed); env.g
 const toGate = game => { const { player, exit } = game.peek(); player.x = exit.x + exit.inX * 60; player.y = exit.y + exit.inY * 60; return exit; }; // 60px in front of it
 const walkOut = game => { const e = toGate(game), k = e.inX ? (e.inX > 0 ? 'ArrowLeft' : 'ArrowRight') : (e.inY > 0 ? 'ArrowUp' : 'ArrowDown'); game.press(k, true); game.step(40); game.press(k, false); };
 
+const tap = (game, n) => { game.press(String(n), true); game.press(String(n), false); };
+// Holds the right arrow down the backstage carpet: takes choice 1 in every popup, buys nothing in the shop, and stops when the next stage starts
+function walkBackstage(game, seconds = 30) {
+  const from = game.peek().wave; let picks = 0;
+  for (let i = 0; i < seconds * 60 && game.peek().wave === from; i++) {
+    const s = game.peek();
+    if (s.state === 'LEVEL_UP') { picks++; tap(game, lastIfShop(s.choices)); }
+    else { game.press('ArrowRight', true); game.step(1); }
+  }
+  game.press('ArrowRight', false); return picks;
+}
+const lastIfShop = c => ['Leave the shop', 'Done'].includes(c.at(-1)) ? c.length : 1; // buys nothing: leaves a shop, takes choice 1 anywhere else
+const popups = game => { for (let i = 0; i < 20; i++) { if (game.peek().state !== 'LEVEL_UP') game.step(1); if (game.peek().state !== 'LEVEL_UP') return; tap(game, lastIfShop(game.peek().choices)); } }; // until no popup is left
+function backstage(seed = 1) { const env = stage(1, seed); run(env.game, 121); walkOut(env.game); tap(env.game, 1); return env; } // past the stage card, in the room
+const stepOn = game => { const { player, exit } = game.peek(); player.x = exit.x; player.y = exit.y; game.step(1); }; // onto the pad you should go to next
+function shop(seed = 1, money = 0) { const env = backstage(seed); stepOn(env.game); popups(env.game); env.game.step(1); env.t.setCoins(money); stepOn(env.game); return env; }
+const press = (game, name) => tap(game, game.peek().choices.indexOf(name) + 1);
+
 test('from every tile, monsters come only from vents and wall cracks, off-screen, even the giant', () => {
   for (const [W, H] of [[800, 600], [1920, 1080], [900, 1600]]) {
     const { game, t } = load({ W, H }); game.seed(5); game.start('emberkit', 'volcano');
@@ -113,10 +131,9 @@ test('a closed gate does nothing; the open one takes you to a pick, the start ti
   for (const g of t.arena().gates) if (g !== open) { player.x = g.x + g.inX * 28; player.y = g.y + g.inY * 28; game.step(2); if (game.peek().state !== 'PLAYING') return 'a closed gate let you out'; }
   walkOut(game); let s = game.peek();
   if (s.state !== 'LEVEL_UP') return `state ${s.state} after the gate`;
-  if (s.enemies.length || s.exit) return 'enemies or the open gate were left behind';
+  if (s.enemies.length || s.exit === open) return 'enemies or the open gate were left behind';
   const st = t.arena().start; if (Math.hypot(s.player.x - (st[0] + .5) * 32, s.player.y - (st[1] + .5) * 32) > 40) return 'not back at the start';
-  for (let i = 0; i < 9 && game.peek().state === 'LEVEL_UP'; i++) { game.press('1', true); game.press('1', false); }
-  run(game, 6); s = game.peek();
+  walkBackstage(game); s = game.peek();
   return s.state === 'PLAYING' && s.wave === 2 ? '' : `then ${s.state} stage ${s.wave}`;
 });
 test('dashing into the open gate works, and the dash does not carry on afterwards', () => {
@@ -128,9 +145,8 @@ test('a level-up on the same frame as the gate does not lose the pick or the nex
   const { game } = load(); game.seed(1); game.start('emberkit', 'volcano'); const s = game.peek(); s.player.hp = s.player.maxHp = 1e9; s.player.level = 999;
   run(game, 121); const e = game.peek().exit; s.player.level = 1; s.player.xp = 0; s.pickups.length = 0;
   const off = (e.inX ? e.w : e.h) / 2 + s.player.r + 1; s.player.x = e.x + e.inX * off; s.player.y = e.y + e.inY * off; s.player.xp = 60; // touching the gate, with enough XP for 3 levels: both count on the next frame
-  game.step(1); if (game.peek().exit || s.player.level !== 2) return 'not the same frame'; let picks = 0;
-  for (let i = 0; i < 600 && game.peek().wave === 1; i++) { if (game.peek().state === 'LEVEL_UP') { picks++; game.press('1', true); game.press('1', false); } else game.step(1); }
-  return game.peek().wave === 2 && picks >= 6 && s.player.level === 4 ? '' : `${game.peek().state}, ${picks} picks`;
+  game.step(1); if (game.peek().exit === e || s.player.level !== 2) return 'not the same frame'; const picks = walkBackstage(game);
+  return game.peek().wave === 2 && picks === 8 && s.player.level === 4 ? '' : `${game.peek().state}, ${picks} picks`;
 });
 test('mini-bosses: one in stages 1 and 2, two in stage 3, none with the boss; evolved and tough', () => {
   for (const [n, want] of [[1, 1], [2, 1], [3, 2], [4, 0]]) {
@@ -155,12 +171,12 @@ test('during the escape more monsters come, and they run faster', () => {
 });
 const kill = (t, n, o = {}, owner) => { for (let i = 0; i < n; i++) t.dropLoot(Object.assign(t.spawnEnemy(o.id || 'emberkit'), o), owner); t.enemies().length = 0; }; // n monsters die where they spawned
 const floorCoins = game => game.peek().pickups.reduce((a, p) => a + (p.coin ? p.v : 0), 0);
-test('kills once the gate is open give no XP, no coins and no orb levels, so staying behind is no way to farm', () => {
-  const { game, t } = stage(), s = game.peek(), m = { id: 'blazefang', level: 1, kills: 0 };
-  const loot = () => { s.pickups.length = 0; const xp = s.player.xp, lvl = m.level; s.team.push(m); kill(t, 60, {}, m); s.team.length = 0; return [s.player.xp - xp, m.level - lvl, floorCoins(game) > 0]; };
+test('kills once the gate is open give no XP and no coins, so staying behind is no way to farm', () => {
+  const { game, t } = stage(), s = game.peek();
+  const loot = () => { game.peek().pickups.length = 0; const xp = s.player.xp; kill(t, 60); return [s.player.xp - xp, floorCoins(game) > 0]; };
   const before = loot(); game.peek().pickups.length = 0; run(game, 121); if (!game.peek().exit) return 'no gate';
-  s.pickups = game.peek().pickups; const after = loot();
-  return before.join() === '60,4,true' && after.join() === '0,0,false' ? '' : `XP, orb levels, coins from 60 kills: ${before} before, ${after} during the escape`;
+  const after = loot();
+  return before.join() === '60,true' && after.join() === '0,false' ? '' : `XP, coins from 60 kills: ${before} before, ${after} during the escape`;
 });
 test('in the arena kills give XP at once and drop no gems; open maps still drop gems and never coins', () => {
   const { game, t } = stage(), p = game.peek().player; kill(t, 50); kill(t, 1, { id: 'blazefang' });
@@ -190,7 +206,7 @@ test('near coins fly to you and are counted, far ones stay; a new run starts wit
   if (player.xp) return 'coins gave XP';
   game.start('emberkit', 'volcano'); return t.coins() || floorCoins(game) ? 'coins carried into a new run' : '';
 });
-test('after the gate: floor coins vanish, the card pays collected coins plus bonuses once, then the element pick', () => {
+test('after the gate: floor coins vanish, the card pays collected coins plus bonuses once, and waits for you', () => {
   const { game, t } = stage(), { player } = game.peek(); run(game, 121);
   game.peek().pickups.push({ x: player.x, y: player.y, r: 6, v: 7, coin: true }); game.step(2);
   game.peek().pickups.push({ x: 100, y: 100, r: 6, v: 50, coin: true });
@@ -199,7 +215,7 @@ test('after the gate: floor coins vanish, the card pays collected coins plus bon
   if (s.state !== 'LEVEL_UP' || s.choices.length !== 1) return `no card: ${s.state}, ${s.choices}`;
   const paid = t.coins() - had; if (paid <= 0) return 'no bonus';
   game.press('1', true); game.press('1', false);
-  return game.peek().choices?.length === 4 && t.coins() === had + paid ? '' : `then ${game.peek().choices}, ${t.coins()} coins`;
+  return game.peek().state === 'WAVE_BREAK' && t.coins() === had + paid ? '' : `then ${game.peek().choices}, ${t.coins()} coins`;
 });
 test('bonuses: more for a later stage, for beating every mini-boss, and for a quick escape', () => {
   const { t } = stage();
@@ -210,12 +226,11 @@ test('bonuses: more for a later stage, for beating every mini-boss, and for a qu
 test('monsters are tougher in stage 3, as your attacks have grown a lot by then', () => {
   const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano');
   const hp = n => { game.skipToWave(n); return t.spawnEnemy('emberkit').maxHp / (1 + game.peek().time / 90) / game.SPECIES.emberkit.hp; };
-  const got = [2, 3, 4].map(n => +hp(n).toFixed(2)); return got.join() === '1,1.6,1.6' ? '' : 'HP times ' + got;
+  const got = [2, 3, 4].map(n => +hp(n).toFixed(2)); return got.join() === '0.35,0.7,1.6' ? '' : 'HP times ' + got;
 });
 test('after stage 3 comes the boss, with no timer; beating it wins', () => {
   const { game } = stage(3); run(game, 121); walkOut(game);
-  for (let i = 0; i < 9 && game.peek().state === 'LEVEL_UP'; i++) { game.press('1', true); game.press('1', false); }
-  quiet(game); run(game, 6); let s = game.peek();
+  walkBackstage(game); quiet(game); let s = game.peek();
   if (!s.boss || s.wave !== 4) return `stage ${s.wave}, boss ${!!s.boss}`;
   quiet(game); run(game, 130); s = game.peek(); if (s.exit || s.state !== 'PLAYING') return 'the boss stage timed out';
   s.boss.hp = 0; game.step(1); return game.peek().state === 'VICTORY' ? '' : game.peek().state;
@@ -227,6 +242,175 @@ test('every gate can be reached from the start without touching lava', () => {
   const { t } = stage(), A = t.arena(), seen = new Set(), q = [A.start];
   while (q.length) { const [c, r] = q.pop(), k = c + ',' + r; if (seen.has(k) || !'.=V'.includes(A.grid[r][c])) continue; seen.add(k); q.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]); }
   return A.gates.length === 4 && A.gates.every(g => seen.has(Math.floor((g.x + g.inX * 32) / 32) + ',' + Math.floor((g.y + g.inY * 32) / 32))) ? '' : 'a gate is cut off';
+});
+// ---- Backstage: after the stage card you walk past the element shrine and the shop to the door ----
+test('backstage waits for you: no countdown and no monsters, and the door is shut until you have used the shrine', () => {
+  const { game, t } = backstage(), room = t.arena(); run(game, 30); let s = game.peek();
+  if (s.state !== 'WAVE_BREAK' || s.wave !== 1 || s.enemies.length) return `${s.state}, stage ${s.wave}, ${s.enemies.length} monsters after 30s`;
+  const push = () => { const g = room.gates[0]; s.player.x = g.x - 60; s.player.y = g.y; game.press('ArrowRight', true); game.step(40); game.press('ArrowRight', false); };
+  push(); if (game.peek().wave !== 1) return 'the door was open before the shrine';
+  stepOn(game); if (game.peek().choices?.length !== 4) return `shrine: ${game.peek().choices}`;
+  popups(game); if (game.peek().team.length !== 1) return 'no new element';
+  push(); s = game.peek(); // the shop can be skipped
+  return s.wave === 2 && s.state === 'PLAYING' && t.arena() !== room ? '' : `${s.state}, stage ${s.wave}`;
+});
+test('the shrine gives one free element per visit, and a new visit has it again', () => {
+  const { game } = backstage(), p = game.peek().player, { x, y } = game.peek().exit; stepOn(game); popups(game);
+  p.x = x - 150; game.step(2); p.x = x; p.y = y; game.step(2); if (game.peek().choices?.at(-1) !== 'Done') return 'a second free element'; popups(game);
+  walkBackstage(game); quiet(game); run(game, 121); walkOut(game); tap(game, 1); stepOn(game);
+  return game.peek().choices?.length === 4 ? '' : 'no shrine after stage 2';
+});
+test('time backstage does not make the monsters tougher', () => {
+  const hp = wait => { const { game, t } = backstage(); run(game, wait); walkBackstage(game); t.enemies().length = 0; return t.spawnEnemy('emberkit').maxHp; };
+  const a = hp(0), b = hp(120); return Math.abs(a - b) < 0.01 ? '' : `${a} HP, but ${b} after waiting`;
+});
+test('a new run started backstage begins in the Volcano', () => {
+  const { game, t } = backstage(); game.start('emberkit', 'volcano'); game.step(5); const s = game.peek();
+  return t.arena().cols === 50 && s.state === 'PLAYING' && s.wave === 1 && !s.exit ? '' : `${s.state}, ${t.arena().cols} tiles wide`;
+});
+test('without maps/backstage.js the Volcano falls back to the endless map, with one failed self-check', () => {
+  const { game, t, failedChecks } = load({ maps: m => !m.includes('ARENAS.backstage') }); game.seed(4); game.start('emberkit', 'volcano'); game.step(60);
+  return !t.arena() && failedChecks === 1 ? '' : `arena ${!!t.arena()}, ${failedChecks} failed`;
+});
+const WARES = ['Max HP', 'Attack', 'Defence', 'Speed', 'Cooldown', 'Magnet', 'Heal'];
+test('the shop sells 4 different items, a revive and a reroll; with no coins you can only leave', () => {
+  const seen = new Set();
+  for (let seed = 1; seed <= 6; seed++) {
+    const { game, t } = shop(seed), c = [...game.peek().choices];
+    if (c.length !== 7 || new Set(c.slice(0, 4)).size !== 4 || !c.slice(0, 4).every(n => WARES.includes(n)) || c.slice(4).join() !== 'Revive,Reroll,Leave the shop') return c.join();
+    c.slice(0, 4).forEach(n => seen.add(n));
+    for (let i = 1; i <= 6; i++) tap(game, i);
+    if (t.coins() !== 0 || game.peek().choices?.join() !== c.join()) return 'bought something with no coins';
+    tap(game, 7); if (game.peek().state !== 'WAVE_BREAK') return 'could not leave';
+  }
+  return seen.size === 7 ? '' : `only ${[...seen]} in 6 shops`;
+});
+test('the same item costs more each time, and the reroll fee rises but starts low again at the next shop', () => {
+  const { game, t } = shop(1, 1e6), cost = name => { const had = t.coins(); press(game, name); return had - t.coins(); };
+  const item = game.peek().choices.slice(0, 4).find(n => n !== 'Heal'), a = [cost(item), cost(item), cost(item)], b = [cost('Reroll'), cost('Reroll')];
+  if (!(a[0] > 0 && a[1] > a[0] && a[2] > a[1])) return `${item}: ${a}`;
+  if (!(b[0] > 0 && b[1] > b[0])) return `reroll: ${b}`;
+  press(game, 'Leave the shop'); walkBackstage(game); quiet(game); run(game, 121); walkOut(game); tap(game, 1); stepOn(game); popups(game); game.step(1); t.setCoins(1e6); stepOn(game);
+  const again = cost('Reroll'); return again === b[0] ? '' : `next shop: reroll ${again}`;
+});
+test('every item does what it says', () => {
+  const { game, t } = shop(1, 1e6), s = game.peek(), p = s.player, got = new Set(); p.maxHp = 100; p.hp = 10; press(game, 'Reroll'); // the cards are drawn again now that you are hurt
+  for (let i = 0; i < 80 && got.size < 7; i++) {
+    for (const name of game.peek().choices.slice(0, 4)) {
+      if (got.has(name)) continue; got.add(name); p.hp = 10;
+      const was = { ...s.stats, hp: p.hp, maxHp: p.maxHp, speed: p.speed }; press(game, name); const now = { ...s.stats, hp: p.hp, maxHp: p.maxHp, speed: p.speed };
+      const good = { 'Max HP': now.maxHp > was.maxHp, Attack: now.power > was.power, Defence: now.taken < was.taken, Speed: now.speed > was.speed, Cooldown: now.haste < was.haste, Magnet: now.magnet > was.magnet, Heal: now.hp > was.hp && now.maxHp === was.maxHp }[name];
+      if (!good) return `${name} did nothing`;
+    }
+    press(game, 'Reroll');
+  }
+  return got.size === 7 ? '' : `only saw ${[...got]}`;
+});
+test('the heal is not sold at full HP', () => {
+  for (let seed = 1; seed < 20; seed++) { const { game, t } = shop(seed, 500); if (!game.peek().choices.includes('Heal')) continue; press(game, 'Heal'); return t.coins() === 500 ? '' : 'paid for nothing'; }
+  return 'never saw a heal';
+});
+test('defence lowers the damage of hits and lava; the magnet pulls coins from further away', () => {
+  const hit = taken => { const { game, t } = stage(), p = game.peek().player; game.peek().stats.taken = taken; t.enemies().length = 0; const e = t.spawnEnemy('emberkit'), hp = p.hp = 1000; e.x = p.x; e.y = p.y; game.step(1); return hp - p.hp; };
+  const burn = taken => { const { game } = stage(), p = game.peek().player; game.peek().stats.taken = taken; p.hp = 1000; p.x = 3 * 32; p.y = 2.5 * 32; game.step(1); return 1000 - p.hp; };
+  if (!(hit(1) > 0 && Math.abs(hit(0.5) * 2 - hit(1)) < 1e-6)) return `hits: ${hit(1)} and ${hit(0.5)}`;
+  if (!(burn(1) > 0 && Math.abs(burn(0.5) * 2 - burn(1)) < 1e-6)) return `lava: ${burn(1)} and ${burn(0.5)}`;
+  const { game, t } = stage(), { player, pickups, stats } = game.peek(); stats.magnet = 2; pickups.push({ x: player.x + 150, y: player.y, r: 6, v: 3, coin: true }); run(game, 1);
+  return t.coins() === 3 ? '' : 'the magnet is no stronger';
+});
+test('the revive saves you once at half HP with a moment of safety, and is never sold again', () => {
+  const { game, t } = shop(1, 1e6), p = game.peek().player; press(game, 'Revive');
+  if (game.peek().choices.includes('Revive')) return 'still on sale'; press(game, 'Leave the shop'); walkBackstage(game); p.maxHp = 100; p.hp = 0; game.step(1);
+  if (game.peek().state !== 'PLAYING' || p.hp !== 50) return `${game.peek().state} with ${p.hp} HP`;
+  const e = t.spawnEnemy('emberkit'); e.x = p.x; e.y = p.y; game.step(30); if (p.hp !== 50) return 'hit right after the revive';
+  quiet(game); run(game, 121); walkOut(game); tap(game, 1); stepOn(game); popups(game); game.step(1); t.setCoins(1e6); stepOn(game);
+  if (game.peek().choices.includes('Revive')) return 'sold a second time'; press(game, 'Leave the shop'); walkBackstage(game);
+  p.hp = 0; game.step(1); if (game.peek().state !== 'GAME_OVER') return 'a second life'; 
+  game.start('emberkit', 'volcano'); game.peek().player.hp = 0; game.step(1); return game.peek().state === 'GAME_OVER' ? '' : 'the revive carried into a new run';
+});
+test('the shop stays closed while you stand on its pad; step off and on again to reopen it', () => {
+  const { game } = shop(), p = game.peek().player, x = p.x; press(game, 'Leave the shop'); run(game, 2);
+  if (game.peek().state !== 'WAVE_BREAK') return 'opened again by itself';
+  p.x = x - 150; game.step(2); p.x = x; game.step(2); return game.peek().choices?.at(-1) === 'Leave the shop' ? '' : 'did not reopen';
+});
+// ---- Orbs: an orb gives you its skill; its power comes from cards and from upgrades bought at the shrine ----
+test('orbs have no levels: kills and level-up cards never train them', () => {
+  const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano'); const { team, player } = game.peek(); player.hp = player.maxHp = 1e9;
+  if ('level' in team[0]) return 'an orb still has a level';
+  let cards = 0;
+  for (let i = 0; i < 40; i++) { player.xp = 5 + player.level * 5; game.step(1); if (game.peek().choices.length !== 3) return 'not 3 cards'; if (game.peek().choices.some(c => /Train/.test(c))) return 'a Train card'; cards++; tap(game, 1); t.enemies().length = 0; }
+  return cards === 40 && team[0].id === 'emberkit' ? '' : `${cards} level-ups, orb is ${team[0].id}`;
+});
+test('each level-up gives +2 max HP and +2 HP', () => {
+  const { game } = load(); game.seed(1); game.start('emberkit', 'volcano'); const p = game.peek().player; p.hp = 50; p.xp = 10; game.step(1);
+  return p.level === 2 && p.maxHp === 102 && p.hp === 52 ? '' : `level ${p.level}, HP ${p.hp}/${p.maxHp}`;
+});
+test('every 30 seconds 1.2 times as many monsters come, and it keeps climbing in the next stage', () => {
+  const { game, t } = stage(), counts = [0, 0, 0, 0];
+  const count = i => { for (let f = 0; f < 1800; f++) { game.step(1); counts[i] = (counts[i] || 0) + t.enemies().filter(e => !e.mini).length; t.enemies().length = 0; } };
+  for (let i = 0; i < 4; i++) count(i);
+  game.skipToWave(2); quiet(game); game.step(1); t.enemies().length = 0; count(4);
+  const ratios = counts.slice(1).map((n, i) => n / counts[i]);
+  return ratios.every(x => Math.abs(x - 1.2) < 0.08) ? '' : `${counts} monsters, ratios ${ratios.map(x => x.toFixed(2))}`;
+});
+// Casts one skill at a monster that stands still, and looks at it right after the first hit
+function castOn(skill, orbs = {}) {
+  const { game, t } = stage(); t.enemies().length = 0; const { player: p } = game.peek(); Object.assign(game.peek().orbs, orbs); p.level = 1; p.dirX = 1; p.dirY = 0;
+  const e = t.spawnEnemy('emberkit'); e.x = p.x + 40; e.y = p.y; e.speed = 0; e.lungeCd = 1e9; e.hp = e.maxHp = 1e6; t.SKILLS[skill].cast(0);
+  for (let i = 0; i < 400 && e.hp === 1e6; i++) { game.step(1); t.enemies().length = 1; }
+  return { lost: 1e6 - e.hp, slow: e.slowBy, stun: Math.max(0, (e.stunUntil || 0) - game.peek().time), kick: Math.hypot(e.kx, e.ky) };
+}
+test('each element upgrades its own skills, and a pair skill gets both: fire damage, water slow, air push, earth stun', () => {
+  const { t } = load(), uses = {};
+  for (const el in t.TIERS) for (const id of t.TIERS[el]) uses[id] = [el];
+  for (const pair in t.PAIRS) uses[t.PAIRS[pair]] = pair.split('+');
+  const wrong = [];
+  for (const id in uses) {
+    const a = castOn(id); if (!a.lost) return id + ' never hit';
+    for (const el of ['fire', 'water', 'air', 'earth']) {
+      const b = castOn(id, { [el]: 3 }), got = [b.lost > a.lost * 1.01, b.slow < a.slow - 0.01, b.kick > a.kick * 1.01, b.stun > 0], want = ['fire', 'water', 'air', 'earth'].map(x => x === el && uses[id].includes(el));
+      if (id === 'tornado' && el === 'air') continue; // it pulls instead of pushing: see the next test
+      if (got.join() !== want.join()) wrong.push(`${id} with ${el}: ${got}`);
+    }
+  }
+  return wrong.join('; ');
+});
+test('air makes the Tornado pull harder', () => {
+  const x = air => { const { game, t } = stage(); t.enemies().length = 0; game.peek().orbs.air = air; const p = game.peek().player, e = t.spawnEnemy('emberkit'); e.x = p.x; e.y = p.y - 60; e.speed = 0; e.lungeCd = 1e9; e.hp = 1e6; t.SKILLS.tornado.cast(0); game.step(10); return e.y - p.y + 60; };
+  return x(3) > x(0) * 1.2 ? '' : `pulled ${x(0)} and ${x(3)}px`;
+});
+test('the basic shots of an orb get its element too', () => {
+  const lost = fire => { const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano'); game.peek().orbs.fire = fire; const p = game.peek().player, e = t.spawnEnemy('emberkit'); e.x = p.x + 80; e.y = p.y; e.speed = 0; e.lungeCd = 1e9; e.hp = 1e6; for (let i = 0; i < 200 && e.hp === 1e6; i++) game.step(1); return 1e6 - e.hp; };
+  return lost(0) > 0 && lost(2) > lost(0) * 1.2 ? '' : `${lost(0)} and ${lost(2)} damage`;
+});
+test('earth stuns for 0.2, 0.4, 0.6 seconds: no walking, no lunge, no damage, and no endless stun', () => {
+  const rock = { type: 'earth', style: {}, vx: 1, vy: 0 };
+  for (const n of [1, 2, 3]) {
+    const { game, t } = stage(); t.enemies().length = 0; const p = game.peek().player, e = t.spawnEnemy('emberkit'); game.peek().orbs.earth = n; e.hp = 1e6; e.x = p.x + 60; e.y = p.y; e.lungeCd = 0; game.step(2);
+    if (e.mode !== 'windup') return 'no wind-up to stop'; t.hitEnemy(e, 1, rock); if (e.mode !== 'chase') return 'the stun did not stop the wind-up';
+    e.x = p.x + 5; const x = e.x, hp = p.hp; let still = 0; while (still < 200) { game.step(1); if (e.x !== x) break; if (p.hp !== hp) return 'a stunned monster hurt you'; still++; t.hitEnemy(e, 1, rock); }
+    if (Math.abs(still / 60 - 0.2 * n) > 0.04) return `level ${n}: ${(still / 60).toFixed(2)}s`;
+  }
+  const { game, t } = stage(4), b = game.peek().boss; game.peek().orbs.earth = 5; t.hitEnemy(b, 1, rock); const x = b.x, y = b.y; game.step(5); return b.x !== x || b.y !== y ? '' : 'the giant was stunned';
+});
+test('a weak slow does not wipe out a stronger one', () => {
+  const { game, t } = stage(), e = t.spawnEnemy('emberkit'), hit = (slow, slowTime) => t.hitEnemy(e, 0, { type: 'water', style: { slow, slowTime }, vx: 1, vy: 0 });
+  hit(0.15, 2); hit(0.5, 1); if (e.slowBy !== 0.15) return 'overwritten'; run(game, 2.1); e.hp = 1e6; hit(0.5, 1); return e.slowBy === 0.5 ? '' : 'the old slow never ended';
+});
+const orbMenu = (seed = 1, money = 0) => { const env = backstage(seed); stepOn(env.game); tap(env.game, 1); tap(env.game, 1); env.t.setCoins(money); env.game.step(1); return env; }; // took fire at the shrine again
+test('after the free element, the shrine sells upgrades for the elements you have; each costs more, up to a limit', () => {
+  const { game, t } = orbMenu(1, 1e6), own = new Set(game.peek().team.map(m => game.SPECIES[m.id].type)), { orbs } = game.peek();
+  const c = game.peek().choices; if (!c || c.length !== own.size + 1 || c.at(-1) !== 'Done') return `choices: ${c}`;
+  const costs = []; for (let i = 0; i < 9; i++) { const had = t.coins(); tap(game, 1); costs.push(had - t.coins()); }
+  const paid = costs.filter(Boolean); if (paid.length !== 5 || paid.some((n, i) => i && n <= paid[i - 1])) return `paid ${costs}`;
+  if (Object.values(orbs).reduce((a, b) => a + b) !== 5) return `levels ${JSON.stringify(orbs)}`;
+  tap(game, game.peek().choices.length); if (game.peek().state !== 'WAVE_BREAK') return 'could not leave'; run(game, 1); if (game.peek().state !== 'WAVE_BREAK') return 'opened again by itself';
+  const p = game.peek().player, x = p.x; p.x = x - 150; game.step(2); p.x = x; game.step(2); if (game.peek().choices?.at(-1) !== 'Done') return 'did not reopen';
+  game.start('emberkit', 'volcano'); return Object.values(game.peek().orbs).every(n => n === 0) ? '' : 'levels carried into a new run';
+});
+test('without enough coins the shrine sells nothing', () => {
+  const { game, t } = orbMenu(1, 5); for (let i = 1; i < game.peek().choices.length; i++) tap(game, i);
+  return t.coins() === 5 && Object.values(game.peek().orbs).every(n => n === 0) ? '' : 'sold anyway';
 });
 test('the open maps keep their waves: a break at 1:15, a boss in wave 5', () => {
   const { game } = load(); game.seed(1); game.start('drizzlet', 'cloud'); quiet(game); run(game, 75.2);

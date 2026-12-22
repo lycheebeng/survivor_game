@@ -13,6 +13,7 @@
   .cards button:hover, .cards button:focus { border-color: #fc3; outline: none; }
   .cards button:disabled { opacity: .4; cursor: default; border-color: #555; }
   .cards b { display: block; margin-bottom: 6px; }
+  .cards .price { display: block; margin-top: 8px; color: #fc3; }
   #pickInfo { width: 300px; font-size: 18px; }
   #pickInfo:empty { display: none; }
   #pickInfo div { display: flex; justify-content: space-between; padding: 6px 0; font-variant-numeric: tabular-nums; }
@@ -28,7 +29,7 @@
   <h1>Creature Survivors</h1>
   <p class="hint">Move with the arrow keys. Q dashes. You are a wizard: your book casts at the nearest enemy on its own. Each element you carry (up to 3) gives a skill<br>
     on W, E and R, aimed at the nearest enemy (press M to aim with the mouse instead, N to mute, K to turn off shake and flashes).<br>Enemies glow red before they leap at you: step aside or dash. After each wave, pick a new element and its skill:<br>
-    the next skill of that element, or a pair skill with an element you already have. Survive 4 waves, then beat the boss. In the Volcano: 3 stages of 2 minutes, and when the timer hits 0:00, run to the open gate. Pick up coins on the way: any left on the floor are lost.</p>
+    the next skill of that element, or a pair skill with an element you already have. Survive 4 waves, then beat the boss. In the Volcano: 3 stages of 2 minutes, and when the timer hits 0:00, run to the open gate. Pick up coins on the way: any left on the floor are lost. Spend them in the shop between stages.</p>
   <p id="record" class="hint"></p>
   <h2>Pick your element</h2>
   <div id="starters" class="cards"></div>
@@ -53,6 +54,7 @@
 </div>
 
 <script src="fx3d.js"></script> <!-- the 3D look of the skills -->
+<script src="maps/backstage.js"></script>
 <script src="maps/volcano.js"></script> <!-- arena maps: plain scripts, so double-click still works -->
 <script>
 // ---------- Data: the type chart and the species table (Type Object) ----------
@@ -82,13 +84,13 @@ const CLASSES = {
 };
 
 const SPECIES = {
-  emberkit:    { name: 'Emberkit',    type: 'fire',  hp: 30, atk: 8,  cd: 0.8,  range: 170, r: 10, color: '#f74', evolvesTo: 'blazefang', evolveAt: 4 },
+  emberkit:    { name: 'Emberkit',    type: 'fire',  hp: 30, atk: 8,  cd: 0.8,  range: 170, r: 10, color: '#f74', evolvesTo: 'blazefang' },
   blazefang:   { name: 'Blazefang',   type: 'fire',  hp: 70, atk: 15, cd: 0.6,  range: 200, r: 14, color: '#d31' },
-  drizzlet:    { name: 'Drizzlet',    type: 'water', hp: 26, atk: 5,  cd: 0.45, range: 200, r: 9,  color: '#5af', evolvesTo: 'torrentail', evolveAt: 4 },
+  drizzlet:    { name: 'Drizzlet',    type: 'water', hp: 26, atk: 5,  cd: 0.45, range: 200, r: 9,  color: '#5af', evolvesTo: 'torrentail' },
   torrentail:  { name: 'Torrentail',  type: 'water', hp: 60, atk: 9,  cd: 0.3,  range: 240, r: 13, color: '#17d' },
-  gustling:    { name: 'Gustling',    type: 'air',   hp: 28, atk: 6,  cd: 0.6,  range: 300, r: 9,  color: '#cde', evolvesTo: 'galeraptor', evolveAt: 4 },
+  gustling:    { name: 'Gustling',    type: 'air',   hp: 28, atk: 6,  cd: 0.6,  range: 300, r: 9,  color: '#cde', evolvesTo: 'galeraptor' },
   galeraptor:  { name: 'Galeraptor',  type: 'air',   hp: 65, atk: 12, cd: 0.45, range: 340, r: 13, color: '#9ab' },
-  sproutle:    { name: 'Sproutle',    type: 'earth', hp: 40, atk: 12, cd: 1.1,  range: 240, r: 10, color: '#9a5', pierce: 1, evolvesTo: 'thornwarden', evolveAt: 4 },
+  sproutle:    { name: 'Sproutle',    type: 'earth', hp: 40, atk: 12, cd: 1.1,  range: 240, r: 10, color: '#9a5', pierce: 1, evolvesTo: 'thornwarden' },
   thornwarden: { name: 'Thornwarden', type: 'earth', hp: 90, atk: 24, cd: 0.9,  range: 280, r: 15, color: '#674', pierce: 2 },
 };
 const BASE_FORMS = ['emberkit', 'drizzlet', 'gustling', 'sproutle'];
@@ -97,6 +99,7 @@ const MAX_TEAM = 3;
 // ---------- Skills: each team member gives one, on W / E / R in team order ----------
 // The 1st, 2nd and 3rd creature of one element unlock that element's tiers in order.
 // A new creature can instead take the pair skill it makes with an element already on the team.
+// A pair skill has a second element, `also`, so the orb upgrades of both elements work on it.
 // cast(a) gets the aim angle. dmg values are scaled by power() (Power upgrades and player level).
 const SKILLS = {
   fireball:     { name: 'Fireball',     cd: 1.6, text: 'An exploding shot',                cast: a => shoot('fire', a, { fx: 'fireball', speed: 420, r: 8, dmg: 30, splash: 70, range: 450 }) },
@@ -129,14 +132,14 @@ const SKILLS = {
   spikes:       { name: 'Stone Spikes', cd: 5,   text: 'A line of spikes bursts forward',    cast: a => { const x = player.x, y = player.y; let i = 0; repeat(8, 0.05, () => { i++; const sx = x + Math.cos(a) * i * 45, sy = y + Math.sin(a) * i * 45; blast(sx, sy, 32, 35, 'earth'); fxAt('spikes', sx, sy, 48, 0.65); burst(sx, sy, CHIPS.earth, 3); }); } },
   avalanche:    { name: 'Avalanche',    cd: 13,  text: 'Boulders roll across the screen',    cast: a => { shake(3); const v = view(); for (let k = -3; k <= 3; k++) shoot('earth', a, { fx: 'avalanche', x: v.x - Math.cos(a) * viewW() / 2 - Math.sin(a) * k * 70, y: v.y - Math.sin(a) * viewW() / 2 + Math.cos(a) * k * 70, speed: 280, r: 24, dmg: 50, pierce: 99, range: viewW() + 200 }); } },
   lightning:    { name: 'Lightning',    cd: 3.5, text: 'Strikes the 6 nearest enemies',      cast: () => enemies.filter(e => Math.hypot(e.x - player.x, e.y - player.y) < 400).sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y)).slice(0, 6).forEach(e => {
-    blast(e.x, e.y, 30, 45, 'water', { color: '#ff6' });
+    blast(e.x, e.y, 30, 45, 'water', { also: 'fire', color: '#ff6' });
     fxAt('lightning', e.x, e.y, 80, 0.35); burst(e.x, e.y, CHIPS.spark, 6); shake(2);
   }) },
-  magmaarmor:   { name: 'Magma Armor',  cd: 14,  text: 'Take 60% less damage and burn nearby enemies for 6s', cast: () => { player.armorLeft = 6; zone({ follow: true, r: 55, life: 6, dps: 30, type: 'fire', fx: 'magmaarmor' }); } },
-  firestorm:    { name: 'Firestorm',    cd: 9,   text: 'A burning storm that moves forward', cast: a => zone({ x: player.x, y: player.y, vx: Math.cos(a) * 130, vy: Math.sin(a) * 130, r: 60, life: 4, dps: 40, type: 'fire', fx: 'firestorm' }) },
-  earthquake:   { name: 'Earthquake',   cd: 7,   text: 'Shakes everything around you, slows', cast: () => { blast(player.x, player.y, 230, 45, 'earth', { slow: 0.3, slowTime: 3 }); fxAt('earthquake', player.x, player.y, 460, 0.9); burst(player.x, player.y, CHIPS.earth, 30, 300, 0.5); shake(8); } },
-  iceshot:      { name: 'Ice Shot',     cd: 3,   text: '5 icy shots that almost freeze',     cast: a => { for (let k = -2; k <= 2; k++) shoot('water', a + k * 0.2, { fx: 'iceshot', speed: 600, r: 5, dmg: 15, slow: 0.15, slowTime: 2.5, range: 450 }); } },
-  tornado:      { name: 'Tornado',      cd: 9,   text: 'A twister that pulls enemies in',    cast: a => zone({ x: player.x, y: player.y, vx: Math.cos(a) * 150, vy: Math.sin(a) * 150, r: 70, life: 4, dps: 25, pull: 160, type: 'air', fx: 'tornado' }) },
+  magmaarmor:   { name: 'Magma Armor',  cd: 14,  text: 'Take 60% less damage and burn nearby enemies for 6s', cast: () => { player.armorLeft = 6; zone({ follow: true, r: 55, life: 6, dps: 30, type: 'fire', also: 'earth', fx: 'magmaarmor' }); } },
+  firestorm:    { name: 'Firestorm',    cd: 9,   text: 'A burning storm that moves forward', cast: a => zone({ x: player.x, y: player.y, vx: Math.cos(a) * 130, vy: Math.sin(a) * 130, r: 60, life: 4, dps: 40, type: 'fire', also: 'air', fx: 'firestorm' }) },
+  earthquake:   { name: 'Earthquake',   cd: 7,   text: 'Shakes everything around you, slows', cast: () => { blast(player.x, player.y, 230, 45, 'earth', { also: 'water', slow: 0.3, slowTime: 3 }); fxAt('earthquake', player.x, player.y, 460, 0.9); burst(player.x, player.y, CHIPS.earth, 30, 300, 0.5); shake(8); } },
+  iceshot:      { name: 'Ice Shot',     cd: 3,   text: '5 icy shots that almost freeze',     cast: a => { for (let k = -2; k <= 2; k++) shoot('water', a + k * 0.2, { fx: 'iceshot', also: 'air', speed: 600, r: 5, dmg: 15, slow: 0.15, slowTime: 2.5, range: 450 }); } },
+  tornado:      { name: 'Tornado',      cd: 9,   text: 'A twister that pulls enemies in',    cast: a => zone({ x: player.x, y: player.y, vx: Math.cos(a) * 150, vy: Math.sin(a) * 150, r: 70, life: 4, dps: 25, pull: 160, type: 'air', also: 'earth', fx: 'tornado' }) },
 };
 const TIERS = { fire: ['fireball', 'flamethrower', 'meteors'], water: ['waterjet', 'tidalwave', 'whirlpool'],
                 air: ['windblade', 'cyclone', 'hurricane'], earth: ['rockthrow', 'spikes', 'avalanche'] };
@@ -186,12 +189,41 @@ const HOME_CHANCE = 0.6;    // share of spawns that are the map's own element
 // `wave` counts them (1, 2, 3, then 4 = the boss). At 0:00 a gate opens and you must run to it; see openExit().
 const STAGES = 3, STAGE_LENGTH = 120;        // seconds per stage
 const STAGE_EVOLVED = [0, 0, 0.12, 0.25, 0.3]; // chance of an evolved monster, by stage
-const STAGE_HP = [0, 1, 1, 1.6, 1.6];          // monster HP times this, by stage: your damage cards multiply each other, so later stages must push back
+const STAGE_HP = [0, 1, 0.35, 0.7, 1.6];       // monster HP times this, by stage: low in stage 2, where the crowd (SPAWN) grows faster than your damage cards
 const MINI_AT = [[], [60], [60], [45, 80], []];  // when mini-bosses arrive (seconds into each stage)
 const MINI = { hp: 6, r: 1.8, dmg: 1.5, speed: 60, xp: 10 }; // hp, size and damage are times a normal evolved monster's
 const SWARM = { every: 0.15, speed: 1.6 };   // while a gate is open: seconds between spawns, and how much faster they chase
 const COINS = { chance: 0.35, small: 1, evolved: 3, pile: 5 };          // chance that a monster drops a coin, what it is worth, and how many evolved coins a mini-boss drops
 const BONUS = { stage: 10, minis: 10, quick: 10, quickTime: 15 };        // on the "Stage complete" card: per stage number, all mini-bosses beaten, out within quickTime seconds
+// The shop between stages. You see 4 of these 7; every buy of the same item adds half its first price.
+const WARES = [
+  { name: 'Max HP',   cost: 35, text: 'Max HP +20, heal 20',        buy: () => { player.maxHp += 20; heal(20); } },
+  { name: 'Attack',   cost: 50, text: 'All attacks +15% damage',    buy: () => stats.power *= 1.15 },
+  { name: 'Defence',  cost: 45, text: 'Take 10% less damage',       buy: () => stats.taken *= 0.9 },
+  { name: 'Speed',    cost: 30, text: 'Move speed +8%',             buy: () => player.speed *= 1.08 },
+  { name: 'Cooldown', cost: 50, text: 'Attack and skill cooldowns -8%', buy: () => stats.haste *= 0.92 },
+  { name: 'Magnet',   cost: 20, text: 'Coins fly to you from 50% further away', buy: () => stats.magnet *= 1.5 },
+  { name: 'Heal',     cost: 25, text: 'Heal 40% of your max HP',    buy: () => heal(player.maxHp * 0.4), ok: () => player.hp < player.maxHp },
+];
+const SHOP = { items: 4, rise: 0.5, reroll: 5 };          // items on show, price rise per buy, and what each reroll adds to its fee
+const REVIVE = { cost: 150, hp: 0.5, safe: 2, push: 260 }; // once per run: back at half HP, seconds of safety, and how far monsters are thrown back from
+// Orb upgrades, bought with coins at the shrine between stages. orbs.fire = 2 means the fire upgrade was bought twice.
+const ORB = {
+  max: 5, cost: 40, rise: 0.5,  // most upgrades per element, first price, and how much of it each later one adds
+  fire: 0.2,                    // +20% damage per level
+  water: 0.1, slowTime: 1.5,    // monsters move 10% slower per level; lasts this long if the skill has no slow of its own
+  air: 0.2, push: 60,           // +20% push (or pull) per level; skills without a push of their own get this much per level
+  earth: 0.2, stunRest: 1.5,    // stunned for 0.2s per level, then it can't be stunned again for 1.5s
+};
+const ORB_TEXT = { // what level n of an element does, for the shrine and the HUD
+  fire:  n => `+${Math.round(ORB.fire * n * 100)}% damage`,
+  water: n => `${Math.round(ORB.water * n * 100)}% slower monsters`,
+  air:   n => `+${Math.round(ORB.air * n * 100)}% push`,
+  earth: n => `${(ORB.earth * n).toFixed(1)}s stun`,
+};
+const SPAWN = { every: 0.9, grow: 1.2, per: 30, min: 0.1 }; // a monster every 0.9s at the start; 1.2 times as many every 30s of the run
+const spawnEvery = () => Math.max(SPAWN.min, SPAWN.every / SPAWN.grow ** Math.floor(time / SPAWN.per));
+const HP_PER_LEVEL = 2; // max HP you gain with every level
 const lastWave = () => arena ? STAGES + 1 : WAVES; // the one with the boss
 const waveLength = () => arena ? STAGE_LENGTH : WAVE_LENGTH;
 
@@ -261,12 +293,19 @@ function findSpawns(A) { // where monsters come from: on a vent (V), or on the f
   return out;
 }
 for (const A of Object.values(ARENAS)) { A.rows = A.grid.length; A.cols = A.grid[0].length; A.w = A.cols * A.tile; A.h = A.rows * A.tile; A.gates = findGates(A); A.spawns = findSpawns(A); }
+function findPad(A, ch) { // the block of floor tiles marked ch, shaped like a gate you enter from the left
+  const r0 = A.grid.findIndex(row => row.includes(ch)), c0 = A.grid[r0].indexOf(ch), T = A.tile;
+  const w = A.grid[r0].lastIndexOf(ch) - c0 + 1, h = A.grid.filter(row => row.includes(ch)).length;
+  return { x: (c0 + w / 2) * T, y: (r0 + h / 2) * T, w: w * T, h: h * T, inX: -1, inY: 0 };
+}
+if (ARENAS.backstage) { const B = ARENAS.backstage; B.shrine = findPad(B, 'e'); B.shop = findPad(B, 's'); }
+else delete ARENAS.volcano; // an arena needs the room between its stages: without it, play the endless map
 function tileAt(A, x, y) { // the tile character under a point; outside the arena counts as wall
   const c = Math.floor(x / A.tile), r = Math.floor(y / A.tile);
   return r >= 0 && r < A.rows && c >= 0 && c < A.cols ? A.grid[r][c] : '#';
 }
 const arenaStart = A => ({ x: (A.start[0] + 0.5) * A.tile, y: (A.start[1] + 0.5) * A.tile }); // middle of the start tile
-const SOLID = '#GXCR'; // walls, gates, wall cracks, the crater and rock spires block walking (shots fly over everything)
+const SOLID = '#GXCRAT'; // walls, gates, wall cracks, the crater, rock spires, the shrine and the shop stall block walking (shots fly over everything)
 const solidAt = (A, x, y) => SOLID.includes(tileAt(A, x, y));
 let arena = null; // the arena of the map being played, or null on the endless maps
 function cameraFor(A, p, W, H) { // the world point at the middle of the screen: follows p, but stops at the arena's walls
@@ -389,7 +428,7 @@ console.assert(TYPES.every(t => mapOf(t) && typeMult(t, OPPOSITE[t]) === 1 && ty
   if (p) { o.x = p.x + 1; o.y = p.y; pushOutOfRocks(o); console.assert(Math.hypot(o.x - p.x, o.y - p.y) >= p.r + 10 - 1e-6, 'rocks push things out'); } }
 console.assert(!inPool(0, 0) && poolsNear(-3200, -3200, 3200, 3200).length > 150, 'pools: clear start, pools around it');
 const A = ARENAS.volcano; // the Volcano arena: 50x34 tiles, walled, 4 four-tile gates, a dry start south of the crater
-if (!A) console.assert(false, 'maps/volcano.js did not load: the Volcano uses the old endless map'); else {
+if (!A) console.assert(false, 'maps/volcano.js or maps/backstage.js did not load: the Volcano uses the old endless map'); else {
   const edge = (c, r) => c === 0 || r === 0 || c === A.cols - 1 || r === A.rows - 1;
   console.assert(A && A.rows === 34 && A.cols === 50 && A.grid.every(row => row.length === 50), 'volcano arena is 50x34 tiles');
   console.assert(A.grid.every((row, r) => [...row].every((ch, c) => !edge(c, r) || '#GX'.includes(ch))), 'volcano arena is walled all round');
@@ -487,7 +526,7 @@ const keys = {};
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   keys[k] = true;
-  if (state === 'LEVEL_UP' && '1234'.includes(e.key)) chooseUpgrade(+e.key - 1);
+  if (state === 'LEVEL_UP' && /^[1-9]$/.test(e.key) && !e.repeat) chooseUpgrade(+e.key - 1);
   if ((state === 'GAME_OVER' || state === 'VICTORY') && e.key === 'Enter') showTitle();
   if ((state === 'PLAYING' || state === 'WAVE_BREAK') && !e.repeat) {
     if (k === 'q') dash();
@@ -514,6 +553,9 @@ let wave, waveTime, breakLeft, boss, banner, map, starter;
 let exit = null, lastExit = null; // the open gate you must run to (null = all closed), and the one before it
 let coins = 0, coinAt = -9;       // your money this run, and when the last coin came in (the counter pops)
 let stageLog = { coins: 0, minis: 0, openAt: 0 }; // this stage: coins picked up, mini-bosses beaten, when the gate opened
+let room = null;   // while you are backstage: { clock, picked, inShrine, inShop, stock, rerolls }; see enterRoom()
+let orbs = { fire: 0, water: 0, air: 0, earth: 0 }; // orb upgrades bought this run, by element; see ORB
+let bought = {};   // how many of each shop item you have bought this run
 let zones = [], timers = [], pickerQueue = [];
 let parts = [], marks = [], quake = { amp: 0, at: -1e9 }; // effect particles, scorch marks and screen shake (looks only)
 let freezeUntil = 0; // the game holds still until this real time (ms)
@@ -523,7 +565,7 @@ try {
   strongFx = saved === null ? !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) : saved === true;
 } catch (e) { /* storage blocked */ }
 
-function makeMember(id, skill) { return { id, skill, skillCd: 0, level: 1, kills: 0, cdLeft: rand(0, 0.5) }; }
+function makeMember(id, skill) { return { id, skill, skillCd: 0, cdLeft: rand(0, 0.5) }; }
 
 function startRun(starterId, mapId) {
   starter = starterId; map = mapId; arena = ARENAS[mapId] || null;
@@ -533,8 +575,8 @@ function startRun(starterId, mapId) {
              faceX: 1, faceY: 0, faceTime: 0, magic: '#fff', hurt: 0 }; // where he attacks, how long he keeps facing it, the colour his book glows, hurt flash
   team = [makeMember(starterId, TIERS[SPECIES[starterId].type][0])];
   enemies = []; shots = []; pickups = []; texts = []; effects = []; zones = []; timers = []; pickerQueue = []; parts = []; marks = []; quake = { amp: 0, at: -1e9 }; freezeUntil = 0;
-  stats = { power: 1, haste: 1, range: 1, multishot: 1, pierce: 0 };
-  time = 0; boss = null; exit = lastExit = null; coins = 0; coinAt = -9;
+  stats = { power: 1, haste: 1, range: 1, multishot: 1, pierce: 0, taken: 1, magnet: 1 }; // taken = share of the damage that gets through
+  time = 0; boss = null; exit = lastExit = null; coins = 0; coinAt = -9; room = null; bought = {}; orbs = { fire: 0, water: 0, air: 0, earth: 0 };
   poolSalt = Math.floor(random() * 2 ** 31); // a new pool layout each run
   wind = { next: WIND_EVERY, left: 0, vx: 0, vy: 0 };
   setOverlay(null);
@@ -542,6 +584,7 @@ function startRun(starterId, mapId) {
 }
 
 function startWave(n) {
+  if (room) { room = null; arena = ARENAS[map]; clearField(); Object.assign(player, arenaStart(arena)); } // out of the corridor
   wave = n; waveTime = 0; spawnTimer = 0.5; exit = null; stageLog = { coins: 0, minis: 0, openAt: 0 };
   state = 'PLAYING';
   sfx('wavestart');
@@ -567,13 +610,68 @@ function openExit() { // the stage timer ran out: one random gate opens, never t
   spawnTimer = 0; stageLog.openAt = time;
   showBanner('ESCAPE! Follow the arrow'); sfx('growl', 0.6); shake(6);
 }
-function touchesExit(o) { // is the circle o against the open gate?
-  return Math.max(Math.abs(o.x - exit.x) - exit.w / 2, 0) ** 2 + Math.max(Math.abs(o.y - exit.y) - exit.h / 2, 0) ** 2 <= (o.r + 2) ** 2;
+function touches(o, gate) { // is the circle o against this gate or floor pad?
+  return Math.max(Math.abs(o.x - gate.x) - gate.w / 2, 0) ** 2 + Math.max(Math.abs(o.y - gate.y) - gate.h / 2, 0) ** 2 <= (o.r + 2) ** 2;
 }
-function leaveStage() { // through the gate: the swarm is left behind, and the next stage starts in the middle again
-  exit = null; zones = []; timers = []; marks = []; pickups = []; player.dashLeft = 0; // coins still on the floor are lost
+function clearField() { // moving to another place: nothing on the ground or in the air comes along
+  zones = []; timers = []; marks = []; pickups = []; shots = []; effects = []; parts = []; texts = []; player.dashLeft = 0;
+}
+function leaveStage() { // through the gate: the swarm and any coins still on the floor are left behind
+  clearField(); startBreak(); enterRoom();
+}
+
+// ---------- Backstage: a corridor between stages with the element shrine, the shop and the door ----------
+// `arena` points at the corridor while you are in it, and `exit` at the place to go next, for the arrow.
+function enterRoom() {
+  room = { clock: time, picked: false, inShrine: false, inShop: false, stock: null, rerolls: 0 };
+  arena = ARENAS.backstage; exit = arena.shrine;
   Object.assign(player, arenaStart(arena));
-  startBreak();
+}
+function updateRoom() { // what are you standing on?
+  if (!room.picked) { if (touches(player, arena.shrine)) { room.picked = true; exit = arena.shop; openReward(); } return; }
+  const wasShrine = room.inShrine; room.inShrine = touches(player, arena.shrine);
+  if (room.inShrine && !wasShrine) openOrbs(); // right after the free element, and again whenever you step back on
+  const was = room.inShop; room.inShop = touches(player, arena.shop);
+  if (room.inShop && !was) { exit = arena.gates[0]; openShop(); }
+  if (touches(player, arena.gates[0])) { time = room.clock; coinAt = -9; startWave(wave + 1); } // the clock goes back: time in here doesn't make monsters tougher
+}
+const priceOf = item => Math.round(item.cost * (1 + SHOP.rise * (bought[item.name] || 0)));
+function forSale(name, text, cost, buy, again, no) { // one thing to buy in a popup, which then opens `again`; no = why you can't have it, if there is a reason
+  const off = no || (coins < cost ? `${cost - coins} coins short` : '');
+  return { name, off, text: `${text}<span class="price">${cost} coins${off ? ` (${off})` : ''}</span>`, apply: () => { coins -= cost; buy(); sfx('coin', 0.6); again(); } };
+}
+function openOrbs() { // the shrine: upgrade the elements you carry
+  const own = TYPES.filter(t => team.some(m => SPECIES[m.id].type === t));
+  openPicker(`Upgrade your orbs: you have ${coins} coins`, [
+    ...own.map(t => {
+      const n = orbs[t], full = n >= ORB.max;
+      return forSale(`${t[0].toUpperCase() + t.slice(1)} orb +${full ? n : n + 1}`, `All ${t} attacks: ${ORB_TEXT[t](full ? n : n + 1)}${n && !full ? ` (now ${ORB_TEXT[t](n)})` : ''}`,
+        Math.round(ORB.cost * (1 + ORB.rise * n)), () => orbs[t]++, openOrbs, full ? 'highest level' : '');
+    }),
+    { name: 'Done', text: 'Walk on to the shop', apply: () => {} },
+  ]);
+}
+function openShop() { // the normal popup; it opens again after each buy, until you leave
+  const roll = () => shuffle(WARES).slice(0, SHOP.items), fee = SHOP.reroll * (room.rerolls + 1);
+  if (!room.stock) room.stock = roll();
+  const sell = (name, text, cost, buy, no) => forSale(name, text, cost, buy, openShop, no);
+  openPicker(`Shop: you have ${coins} coins`, [
+    ...room.stock.map(w => sell(w.name, w.text, priceOf(w), () => { bought[w.name] = (bought[w.name] || 0) + 1; w.buy(); }, w.ok && !w.ok() ? 'HP is full' : '')),
+    ...(player.revive ? [] : [sell('Revive', 'If you die, stand up again at half HP. Once per run', REVIVE.cost, () => { player.revive = 'ready'; })]),
+    sell('Reroll', 'Show 4 new items', fee, () => { room.rerolls++; room.stock = roll(); }),
+    { name: 'Leave the shop', text: 'Walk on to the door', apply: () => {} },
+  ]);
+}
+function heal(hp) { player.hp = Math.min(player.maxHp, player.hp + hp); }
+function useRevive() { // up again, with the crowd thrown back and a moment of safety
+  player.revive = 'used'; player.hp = Math.round(player.maxHp * REVIVE.hp); player.hurtCd = player.lavaCd = REVIVE.safe;
+  for (const e of enemies) {
+    const dx = e.x - player.x, dy = e.y - player.y, d = Math.hypot(dx, dy) || 1;
+    if (e.boss || d > REVIVE.push) continue;
+    e.kx += dx / d * 900; e.ky += dy / d * 900; if (e.mode === 'windup') { e.mode = 'chase'; e.lungeCd = 1; }
+  }
+  effects.push({ flash: '#ffe9a0', x: player.x, y: player.y, r: REVIVE.push, life: 0.5, max: 0.5 });
+  burst(player.x, player.y, ['#ffe9a0', '#fff', '#ffb03a'], 40, 320, 0.7); shake(8); sfx('levelup'); showBanner('Revived!');
 }
 
 function stageRewards(stage, minis, seconds) { // the bonuses you earned, as [text, coins]
@@ -582,11 +680,11 @@ function stageRewards(stage, minis, seconds) { // the bonuses you earned, as [te
   if (seconds <= BONUS.quickTime) out.push([`Quick escape (${Math.ceil(seconds)}s)`, BONUS.quick]);
   return out;
 }
-function openStageCard() { // pays the bonuses, shows the sum, then on to the element pick
+function openStageCard() { // pays the bonuses, shows the sum, then you walk the corridor
   const bonuses = stageRewards(wave, stageLog.minis, time - stageLog.openAt);
   for (const [, n] of bonuses) coins += n;
   const row = ([text, n], cls = '') => `<div class="${cls}"><span>${text}</span><span>${n}</span></div>`;
-  openPicker(`${MAPS[map].name} ${wave}/${STAGES}: stage complete!`, [{ name: 'Continue', text: 'You heal 30% HP. Next: pick an element', apply: openReward }],
+  openPicker(`${MAPS[map].name} ${wave}/${STAGES}: stage complete!`, [{ name: 'Continue', text: 'You heal 30% HP. Next: follow the carpet', apply: () => {} }],
     row(['Coins collected', stageLog.coins]) + bonuses.map(b => row([b[0], '+' + b[1]])).join('') + row(['Your coins', coins], 'total'));
 }
 
@@ -633,12 +731,12 @@ function attackPose(ang, type) { // turn to face the attack for a moment, the bo
 function shoot(type, ang, o) { // a projectile; o holds speed, r, dmg, range and optional pierce/splash/slow/knockback/x/y
   const hand = handPos(ang);
   shots.push({ x: o.x ?? hand.x, y: o.y ?? hand.y, vx: Math.cos(ang) * o.speed, vy: Math.sin(ang) * o.speed, r: o.r,
-               life: o.range / o.speed, max: o.range / o.speed, style: o, dmg: o.dmg * power(), type, pierce: o.pierce || 0, owner: null, hit: new Set() });
+               life: o.range / o.speed, max: o.range / o.speed, style: o, dmg: o.dmg * power(), type, pierce: o.pierce || 0, hit: new Set() });
 }
 function blast(x, y, r, dmg, type, o = {}) { // instant hit on everything in a circle; knockback pushes away from the middle
   effects.push({ x, y, r, life: 0.25, color: o.color || TYPE_COLOR[type] });
   if (dmg >= 45 && enemies.some(e => circlesHit({ x, y, r }, e))) freeze(0.045); // a heavy skill connects
-  for (const e of enemies) if (e.hp > 0 && circlesHit({ x, y, r }, e)) hitEnemy(e, dmg * power(), { type, style: o, owner: null, vx: e.x - x || 1, vy: e.y - y });
+  for (const e of enemies) if (e.hp > 0 && circlesHit({ x, y, r }, e)) hitEnemy(e, dmg * power(), { type, style: o, vx: e.x - x || 1, vy: e.y - y });
 }
 function zone(o) { zones.push({ tick: 0, max: o.life, ...o }); } // a circle that stays: x, y, r, life, dps, type, and optional vx/vy, follow, pull, knockback
 function repeat(times, every, fn) { timers.push({ n: times, every, left: 0, fn }); } // run fn `times` times, `every` seconds apart
@@ -710,26 +808,7 @@ const UPGRADES = [
   { name: 'Vitality',     text: 'Max HP +15, heal 40',         apply: () => { player.maxHp += 15; player.hp = Math.min(player.maxHp, player.hp + 40); } },
 ];
 
-function trainUpgrade() {
-  // Trains every team member of one species, not just one of them
-  const id = pick(team).id;
-  const s = SPECIES[id];
-  const group = team.filter(m => m.id === id);
-  const willEvolve = s.evolvesTo && group.some(m => m.level + 1 >= s.evolveAt);
-  return {
-    name: 'Train ' + s.name + (group.length > 1 ? ` ×${group.length}` : ''),
-    text: (group.length > 1 ? `All your ${s.name}s +1 level` : `+1 level (Lv ${group[0].level + 1})`) +
-          (willEvolve ? `, evolving into ${SPECIES[s.evolvesTo].name}!` : ''),
-    apply: () => group.forEach(levelUpMember),
-  };
-}
-
-function rollChoices() {
-  const pool = UPGRADES.filter(u => !u.ok || u.ok());
-  const out = [trainUpgrade()];
-  while (out.length < 3 && pool.length) out.push(pool.splice(Math.floor(random() * pool.length), 1)[0]);
-  return shuffle(out);
-}
+const rollChoices = () => shuffle(UPGRADES.filter(u => !u.ok || u.ok())).slice(0, 3);
 
 const openLevelUp = () => openPicker('Level up! Pick one', rollChoices());
 
@@ -744,18 +823,19 @@ function openPicker(title, choices, info = '') { // info: lines shown above the 
   document.getElementById('pickInfo').innerHTML = info;
   const box = document.getElementById('choices');
   box.innerHTML = '';
-  currentChoices.forEach((u, i) => {
+  const buttons = currentChoices.map((u, i) => {
     const b = document.createElement('button');
     b.innerHTML = `<b>${i + 1}. ${u.name}</b>${u.text}`;
     b.onclick = () => chooseUpgrade(i);
-    box.appendChild(b);
+    b.disabled = !!u.off; // off = you can see it but not take it (too expensive)
+    box.appendChild(b); return b;
   });
   setOverlay('levelup');
-  box.firstChild.focus();
+  buttons[currentChoices.findIndex(u => !u.off)].focus();
 }
 
 function chooseUpgrade(i) {
-  if (state !== 'LEVEL_UP' || !currentChoices[i]) return;
+  if (state !== 'LEVEL_UP' || !currentChoices[i] || currentChoices[i].off) return;
   const choice = currentChoices[i];
   setOverlay(null);
   state = resumeState;
@@ -768,17 +848,7 @@ function chooseUpgrade(i) {
 function gainXp(v) {
   player.xp += v;
   const need = xpNeeded(player.level);
-  if (player.xp >= need) { player.xp -= need; player.level++; sfx('levelup'); openLevelUp(); }
-}
-
-// ---------- Creatures: levels and evolution ----------
-function levelUpMember(m) {
-  m.level++;
-  const s = SPECIES[m.id];
-  if (s.evolvesTo && m.level >= s.evolveAt) {
-    m.id = s.evolvesTo;
-    addText(player.x, player.y - 40, `${s.name} evolved into ${SPECIES[m.id].name}!`, '#fc3', 2.5);
-  }
+  if (player.xp >= need) { player.xp -= need; player.level++; player.maxHp += HP_PER_LEVEL; heal(HP_PER_LEVEL); sfx('levelup'); openLevelUp(); }
 }
 
 // ---------- Lunges: enemies chase, stop to wind up (your warning), then leap at where you were, then catch their breath ----------
@@ -829,7 +899,7 @@ function spawnEnemy(id, isBoss = false) {
   const e = { id, boss: isBoss, x, y,
               r: s.r * (isBoss ? 3 : 1), hp, maxHp: hp,
               speed: isBoss ? 45 : (rand(55, 85) + time / 10) * (wave === 1 ? WAVE1_SPEED : 1),
-              dmg: (8 + time / 20) * (isBoss ? 2.5 : 1), flash: 0, kx: 0, ky: 0, slowUntil: 0, slowBy: 1,
+              dmg: (8 + time / 20) * (isBoss ? 2.5 : 1), flash: 0, kx: 0, ky: 0, slowUntil: 0, slowBy: 1, stunUntil: -9,
               mode: 'chase', modeLeft: 0, lungeCd: rand(0, 1.5), lungeAng: 0, phase: Math.random() * 6 };
   enemies.push(e);
   return e;
@@ -840,7 +910,8 @@ function update(dt) {
   time += dt;
 
   // Wave timing first, so a level-up opened later this frame isn't overwritten.
-  if (state === 'WAVE_BREAK') {
+  if (room) { /* backstage has no clock: you leave through the door */ }
+  else if (state === 'WAVE_BREAK') {
     breakLeft -= dt;
     if (breakLeft <= 0) startWave(wave + 1);
   } else if (wave < lastWave() && !exit) {
@@ -883,13 +954,13 @@ function update(dt) {
   if (wind.left > 0) { player.x += wind.vx * dt; player.y += wind.vy * dt; }
   if (MAPS[map].pool === 'rock') pushOutOfRocks(player);
   if (arena) pushOutOfSolid(arena, player);
-  if (exit && touchesExit(player)) leaveStage();
+  if (room) updateRoom(); else if (exit && touches(player, exit)) leaveStage();
   player.hurtCd -= dt; player.dashCd -= dt; player.armorLeft -= dt; player.lavaCd -= dt;
 
   // Lava burns you while you stand in it; dashing over it is safe. Enemies don't mind it.
   if (player.dashLeft <= 0 && player.lavaCd <= 0 && inLava(player.x, player.y)) {
-    player.hp -= LAVA_DAMAGE; player.lavaCd = LAVA_TICK;
-    addText(player.x, player.y - 20, '-' + LAVA_DAMAGE, '#f93', 0.5);
+    player.hp -= LAVA_DAMAGE * stats.taken; player.lavaCd = LAVA_TICK;
+    addText(player.x, player.y - 20, '-' + Math.round(LAVA_DAMAGE * stats.taken), '#f93', 0.5);
   }
 
   // Skill timers (repeated casts like Flamethrower) and zones (circles that stay and hurt every 0.25s)
@@ -900,26 +971,24 @@ function update(dt) {
     if (z.follow) { z.x = player.x; z.y = player.y; } else { z.x += (z.vx || 0) * dt; z.y += (z.vy || 0) * dt; }
     if (z.pull) for (const e of enemies) {
       if (e.boss || !circlesHit(z, e)) continue;
-      const d = Math.hypot(z.x - e.x, z.y - e.y) || 1;
-      e.x += (z.x - e.x) / d * z.pull * dt; e.y += (z.y - e.y) / d * z.pull * dt;
+      const d = Math.hypot(z.x - e.x, z.y - e.y) || 1, pull = z.pull * (1 + ORB.air * orbLevel(z.type, z, 'air'));
+      e.x += (z.x - e.x) / d * pull * dt; e.y += (z.y - e.y) / d * pull * dt;
     }
     if ((z.tick -= dt) > 0) continue;
     z.tick = 0.25;
-    for (const e of enemies) if (e.hp > 0 && circlesHit(z, e)) hitEnemy(e, z.dps * 0.25 * power(), { type: z.type, style: z, owner: null, vx: e.x - z.x || 1, vy: e.y - z.y });
+    for (const e of enemies) if (e.hp > 0 && circlesHit(z, e)) hitEnemy(e, z.dps * 0.25 * power(), { type: z.type, style: z, vx: e.x - z.x || 1, vy: e.y - z.y });
   }
   zones = zones.filter(z => z.life > 0);
 
-  // Spawning gets faster later in a wave and in later waves
   if (state === 'PLAYING') {
     spawnTimer -= dt;
     if (spawnTimer <= 0 && enemies.length < 300) {
       spawnEnemy(pickSpawnSpecies());
-      spawnTimer = exit ? SWARM.every : wave === lastWave() ? BOSS_WAVE_SPAWN
-        : Math.max(0.15, 1.0 - wave * 0.12 - waveTime / (arena ? 320 : 200)); // a stage is longer than a wave, so it builds up more slowly
+      spawnTimer = exit ? Math.min(SWARM.every, spawnEvery()) : wave === lastWave() ? BOSS_WAVE_SPAWN : spawnEvery();
     }
   }
 
-  // The trainer attacks on his own: each team member is an element he casts from his book at the nearest enemy in its range
+  // The trainer attacks on his own: each orb is an element he casts from his book at the nearest enemy in its range
   player.faceTime -= dt; player.hurt -= dt;
   for (const m of team) {
     const s = SPECIES[m.id];
@@ -942,7 +1011,7 @@ function update(dt) {
       const ang = base + (k - (stats.multishot - 1) / 2) * 0.18;
       shots.push({ x: hand.x, y: hand.y, vx: Math.cos(ang) * style.speed, vy: Math.sin(ang) * style.speed, r: style.r,
                    life: range / style.speed + 0.2, style,
-                   dmg: s.atk * stats.power * (1 + 0.15 * (m.level - 1)), type: s.type, pierce: stats.pierce + (s.pierce || 0), owner: m, hit: new Set() });
+                   dmg: s.atk * stats.power, type: s.type, pierce: stats.pierce + (s.pierce || 0), hit: new Set() });
     }
   }
 
@@ -975,7 +1044,8 @@ function update(dt) {
   // Enemies chase; touching them hurts
   for (const e of enemies) {
     if (e.hp <= 0) continue;
-    const slow = time < e.slowUntil ? e.slowBy : 1; // water slow: it walks, winds up and lunges in slow motion
+    const stunned = time < e.stunUntil; // earth stun: it can still be pushed, but it doesn't walk, lunge or hurt you
+    const slow = stunned ? 0 : time < e.slowUntil ? e.slowBy : 1; // water slow: it walks, winds up and lunges in slow motion
     let { speed, ang: a } = lungeStep(e, dt * slow);
     speed *= slow;
     if (exit && e.mode === 'chase') speed *= SWARM.speed;
@@ -987,9 +1057,9 @@ function update(dt) {
     if (MAPS[map].pool === 'rock') pushOutOfRocks(e);
     if (arena) pushOutOfSolid(arena, e); // enemies walk round walls and landmarks, but straight over lava
     e.flash -= dt;
-    if (!circlesHit(e, player)) continue;
+    if (stunned || !circlesHit(e, player)) continue;
     if (player.hurtCd <= 0 && player.dashLeft <= 0) {
-      const dmg = e.dmg * (player.armorLeft > 0 ? ARMOR_TAKEN : 1);
+      const dmg = e.dmg * (player.armorLeft > 0 ? ARMOR_TAKEN : 1) * stats.taken;
       player.hp -= dmg; player.hurtCd = 0.5; player.hurt = 0.35;
       shake(e.boss ? 9 : 5); freeze(0.06); sfx('hurt', 0.5); burst(player.x, player.y, ['#ff5a4a', '#a01818'], 10, 200);
       addText(player.x, player.y - 20, '-' + Math.round(dmg), '#f55', 0.8);
@@ -998,7 +1068,7 @@ function update(dt) {
   enemies = enemies.filter(e => e.hp > 0);
 
   // XP gems, or coins in an arena: pulled in when close, and from anywhere during a break
-  const magnet = state === 'WAVE_BREAK' ? Infinity : 90;
+  const magnet = state === 'WAVE_BREAK' ? Infinity : 90 * stats.magnet;
   for (const g of pickups) {
     const d = Math.hypot(player.x - g.x, player.y - g.y);
     if (d < magnet && d > 1) { const v = state === 'WAVE_BREAK' ? 600 : 300; g.x += (player.x - g.x) / d * v * dt; g.y += (player.y - g.y) / d * v * dt; }
@@ -1015,23 +1085,30 @@ function update(dt) {
   if (banner) banner.life -= dt;
 
   if (boss && boss.hp <= 0) return endRun(true);
-  if (player.hp <= 0) endRun(false);
+  if (player.hp <= 0) player.revive === 'ready' ? useRevive() : endRun(false);
 }
 
 // Deals damage through the type chart and applies the shot's element effect.
+const orbLevel = (type, style, el) => type === el || style.also === el ? orbs[el] : 0; // how far this attack's element el is upgraded; 0 if it hasn't got that element
 function hitEnemy(e, baseDmg, p) {
+  const lv = el => orbLevel(p.type, p.style, el), often = p.style.dps ? 0.25 : 1; // a zone hits 4 times a second, so each hit pushes less
   const mult = typeMult(p.type, SPECIES[e.id].type);
-  const dmg = baseDmg * mult;
+  const dmg = baseDmg * mult * (1 + ORB.fire * lv('fire'));
   e.hp -= dmg; e.flash = 0.1;
   addText(e.x, e.y - e.r, Math.round(dmg), mult > 1 ? '#fc3' : mult < 1 ? '#888' : '#fff', 0.6);
-  if (p.style.slow) { e.slowUntil = time + p.style.slowTime; e.slowBy = p.style.slow; }
-  if (p.style.knockback && !e.boss) {
+  const slowBy = (p.style.slow || 1) * (1 - ORB.water * lv('water')); // 1 = full speed
+  if (slowBy < 1 && (time >= e.slowUntil || slowBy <= e.slowBy)) { e.slowUntil = time + (p.style.slowTime || ORB.slowTime); e.slowBy = slowBy; } // a weak slow doesn't undo a stronger one
+  const push = p.style.pull ? 0 : p.style.knockback ? p.style.knockback * (1 + ORB.air * lv('air')) : ORB.push * lv('air') * often;
+  if (push && !e.boss) {
     const v = Math.hypot(p.vx, p.vy);
-    e.kx += p.vx / v * p.style.knockback; e.ky += p.vy / v * p.style.knockback;
-    if (e.mode === 'windup' && p.style.knockback >= LUNGE_BREAK) { e.mode = 'chase'; e.lungeCd = 0.6; }
+    e.kx += p.vx / v * push; e.ky += p.vy / v * push;
+    if (push >= LUNGE_BREAK) stopLunge(e);
   }
-  if (e.hp <= 0) { deathLook(e, p); dropLoot(e, p.owner); }
+  if (lv('earth') && !e.boss && time >= e.stunUntil + ORB.stunRest) { e.stunUntil = time + ORB.earth * lv('earth'); stopLunge(e); }
+  if (e.hp <= 0) { deathLook(e, p); dropLoot(e); }
 }
+
+function stopLunge(e) { if (e.mode === 'windup') { e.mode = 'chase'; e.lungeCd = 0.6; } }
 
 function deathLook(e, p) { // the body is thrown back and breaks up, and leaves a burnt mark on the ground
   const big = e.boss || !SPECIES[e.id].evolvesTo, v = Math.hypot(p.vx, p.vy) || 1;
@@ -1044,13 +1121,12 @@ function deathLook(e, p) { // the body is thrown back and breaks up, and leaves 
   if (big) { shake(e.boss ? 12 : 4); freeze(e.boss ? 0.15 : 0.05); }
 }
 
-function dropLoot(e, killer) {
+function dropLoot(e) {
   if (e.boss || exit && !e.mini) return; // once the gate is open the swarm gives nothing, so staying behind is no way to farm
   const evolved = !SPECIES[e.id].evolvesTo;
   const xp = e.mini ? MINI.xp : evolved ? 3 : 1;
   if (arena) { player.xp += xp; dropCoins(e, evolved); } // no gems here: XP comes at once, update() opens the level-up
   else pickups.push({ x: e.x, y: e.y, r: 5, v: xp });
-  if (killer && ++killer.kills % 15 === 0 && team.includes(killer)) levelUpMember(killer); // skills (no killer) don't train anyone
 }
 
 function dropCoins(e, evolved) {
@@ -1081,7 +1157,7 @@ function draw() {
   for (const e of enemies) e.icy = time < e.slowUntil && e.slowBy <= 0.15;
   const deep = typeof fx3d !== 'undefined' && fx3d.collect({ time, shots, zones, effects, enemies, calm: !strongFx }, lens); // false = no 3D: use the flat sprites
 
-  if (arena) { drawArenaFloor(VW, VH); if (exit) drawExit(); }
+  if (arena) { drawArenaFloor(VW, VH); if (room) drawPads(); else if (exit) drawExit(exit); }
   else { // Background grid so movement is visible
     ctx.strokeStyle = MAPS[map].grid; ctx.lineWidth = 1;
     const g = 64, x0 = Math.floor((player.x - VW / 2) / g) * g, y0 = Math.floor((player.y - VH / 2) / g) * g;
@@ -1130,6 +1206,7 @@ function draw() {
   for (const o of standing) o.draw();
 
   drawDarkness(VW, VH, pools);
+  if (room) drawRoomLights();
   for (let i = 0; i < team.length; i++) { const o = orbAt(i); glowAt(o.x, o.y, o.r * 4.5, ORB_COLOR[SPECIES[team[i].id].type], o.near ? 0.8 : 0.45); }
   drawPlayer(0.45); // a see-through copy on top, so you never lose him in a crowd or behind a rock
 
@@ -1211,6 +1288,7 @@ function drawDarkness(VW, VH, pools) {
   if (arena) {
     const v = visibleTiles(VW, VH), flicker = 0.32 + 0.05 * Math.sin(time * 5);
     for (let r = v.r0; r <= v.r1; r++) for (let c = v.c0; c <= v.c1; c++) if (arena.grid[r][c] === '~') hole((c + 0.5) * 32, (r + 0.5) * 32, 75, flicker);
+    if (room) for (const p of [arena.shrine, arena.shop, arena.gates[0]]) hole(p.x, p.y - 50, 210, 1);
     const C = arenaArt(arena).crater;
     if (C) hole(C.x, C.y - 20, C.rx * 1.7, 1);
   }
@@ -1313,6 +1391,13 @@ function arenaArt(A) {
       o.fillStyle = '#8c776c';
       if (at(c - 1, r) !== '=') o.fillRect(x, y, 5, T);
       if (at(c + 1, r) !== '=') o.fillRect(x + T - 5, y, 5, T);
+    } else if ('-es'.includes(ch)) { // red carpet with a gold edge; it runs on under the middle of the pads
+      const mid = c0 => at(c0, r) === '-' || at(c0, r) === 'G'; let a = c, b = c; while ('es'.includes(at(a, r))) a--; while ('es'.includes(at(b, r))) b++;
+      if (!mid(a) && !mid(b)) continue; // a pad tile beside the carpet stays bare floor
+      const v = tileHash(c, r) * 14; o.fillStyle = `rgb(${128 + v},${24 + v / 3},${30 + v / 3})`; o.fillRect(x, y, T, T);
+      o.fillStyle = 'rgba(0,0,0,.18)'; for (let k = 0; k < 4; k++) o.fillRect(x, y + k * 8, T, 1);
+      const rowIs = rr => { let k = c; while ('es'.includes(at(k, rr))) k--; return at(k, rr) === '-'; };
+      o.fillStyle = '#d9a83c'; if (!rowIs(r - 1)) o.fillRect(x, y + 2, T, 3); if (!rowIs(r + 1)) o.fillRect(x, y + T - 5, T, 3);
     } else if (ch === 'V') { // vent: a dark hole with a hot rim, where monsters climb out
       const hole = (rx, ry, color) => { o.fillStyle = color; o.beginPath(); o.ellipse(x + 16, y + 17, rx, ry, 0, 0, 7); o.fill(); };
       hole(27, 19, '#1a0d0d'); hole(23, 15, '#8a2a0c'); hole(19, 12, '#050203');
@@ -1348,7 +1433,7 @@ function drawCoin(x, y, r, turn) { // a gold coin spinning on the spot
   ctx.fillStyle = '#ffd04a'; ctx.beginPath(); ctx.ellipse(x, y, r * w, r, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#fff3b0'; ctx.beginPath(); ctx.ellipse(x - r * w * 0.25, y - r * 0.25, r * w * 0.35, r * 0.4, 0, 0, Math.PI * 2); ctx.fill();
 }
-function drawExit() { // the open gate: the bars are gone and cold daylight pours in, the one blue thing in the Volcano
+function drawExit(exit) { // the open gate: the bars are gone and cold daylight pours in, the one blue thing in the Volcano. Also the door of the corridor
   const beat = 0.8 + 0.2 * Math.sin(time * 6), x = exit.x - exit.w / 2, y = exit.y - exit.h / 2;
   ctx.fillStyle = '#e8fbff'; ctx.fillRect(x, y, exit.w, exit.h);
   const reach = 90, gx = exit.x + exit.inX * reach, gy = exit.y + exit.inY * reach, light = ctx.createLinearGradient(exit.x, exit.y, gx, gy);
@@ -1356,6 +1441,43 @@ function drawExit() { // the open gate: the bars are gone and cold daylight pour
   ctx.fillStyle = light;
   if (exit.inX) ctx.fillRect(Math.min(exit.x, gx), y, reach, exit.h); else ctx.fillRect(x, Math.min(exit.y, gy), exit.w, reach);
   glowAt(exit.x + exit.inX * 30, exit.y + exit.inY * 30, 170, '#9fe4ff', 0.9 * beat);
+}
+function drawPads() { // the corridor's two floor pads (the next one pulses), and the door once the shrine is used
+  const pad = (p, color, done) => {
+    const next = exit === p, a = done ? 0.15 : next ? 0.65 + 0.3 * Math.sin(time * 5) : 0.35;
+    glowAt(p.x, p.y, 120, color, a * 0.6);
+    ctx.globalAlpha = a; ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.strokeRect(p.x - p.w / 2 + 5, p.y - p.h / 2 + 5, p.w - 10, p.h - 10);
+    ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(p.x, p.y, 30, 30, 0, 0, Math.PI * 2); ctx.moveTo(p.x, p.y - 30); ctx.lineTo(p.x + 30, p.y); ctx.lineTo(p.x, p.y + 30); ctx.lineTo(p.x - 30, p.y); ctx.closePath(); ctx.stroke();
+    ctx.globalAlpha = 1;
+  };
+  pad(arena.shrine, '#b9a4ff', false); pad(arena.shop, '#ffd04a', false);
+  if (room.picked) drawExit(arena.gates[0]);
+}
+function drawShrine(p) { // an altar with the four elements circling over it
+  const x = p.x, y = p.y - p.h / 2; // y = its front edge
+  ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fillRect(x - 46, y - 6, 92, 8);
+  for (const [w, top, h, c] of [[88, 16, 16, '#4a4052'], [68, 32, 18, '#5d5168'], [50, 58, 28, '#6f617c'], [62, 66, 10, '#8b7b9a']]) { ctx.fillStyle = c; ctx.fillRect(x - w / 2, y - top, w, h); ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(x - w / 2, y - top, w, 2); }
+  TYPES.forEach((t, i) => {
+    const a = time * 1.2 + i * Math.PI / 2, ox = x + Math.cos(a) * 26, oy = y - 88 + Math.sin(a) * 9, dim = room.picked ? 0.6 : 1;
+    glowAt(ox, oy, 26, ORB_COLOR[t], 0.9 * dim); ctx.globalAlpha = dim; circle(ox, oy, 7, ORB_COLOR[t]); circle(ox - 2, oy - 2, 3, '#fff'); ctx.globalAlpha = 1;
+  });
+}
+function drawStall(p) { // a counter with bottles under a striped roof
+  const x = p.x - 48, y = p.y - p.h / 2, rect = (c, dx, dy, w, h) => { ctx.fillStyle = c; ctx.fillRect(x + dx, y + dy, w, h); };
+  rect('#1c1210', 4, -72, 88, 60); rect('#5b3a22', 4, -84, 5, 84); rect('#5b3a22', 87, -84, 5, 84);
+  rect('#7a4f2c', 0, -26, 96, 26); rect('#a8713f', 0, -30, 96, 6); for (let i = 0; i < 4; i++) rect('#5b3a22', 22 + i * 24, -24, 2, 24);
+  ['#e0452f', '#3f8fe8', '#5ec45a', '#c77be0', '#f0c64e'].forEach((c, i) => { rect(c, 12 + i * 16, -42, 9, 12); rect('#e8e0d0', 14 + i * 16, -46, 5, 4); rect('rgba(255,255,255,.5)', 14 + i * 16, -40, 2, 6); });
+  for (let i = 0; i < 8; i++) { ctx.fillStyle = i % 2 ? '#f0e2c4' : '#b93a2c'; ctx.beginPath(); ctx.moveTo(x - 4 + i * 13, y - 96); ctx.lineTo(x + 9 + i * 13, y - 96); ctx.lineTo(x + 9 + i * 13, y - 70); ctx.arc(x + 2.5 + i * 13, y - 70, 6.5, 0, Math.PI); ctx.fill(); }
+}
+function drawRoomLights() { // on top of the darkness: a sign over each place, and light on the shrine and the stall
+  const sign = (p, y, text, color) => {
+    ctx.textAlign = 'center'; ctx.font = 'bold 15px system-ui'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.fillStyle = color; ctx.strokeText(text, p.x, y); ctx.fillText(text, p.x, y);
+  };
+  const { shrine, shop, gates: [door] } = arena;
+  glowAt(shop.x, shop.y - 120, 90, '#ffb347', 0.35);
+  sign(shrine, shrine.y - shrine.h / 2 - 112, room.picked ? 'Upgrade orbs' : 'Pick an element', '#d9ccff');
+  sign(shop, shop.y - shop.h / 2 - 106, 'Shop', '#ffd04a');
+  sign({ x: door.x - 24 }, door.y - door.h / 2 - 14, wave < STAGES ? `Stage ${wave + 1}` : 'Boss', room.picked ? '#bff0ff' : '#998');
 }
 function drawArrow(W, H) { // circles you and points at the open gate, until you are close enough to see it
   const dx = exit.x - player.x, dy = exit.y - player.y;
@@ -1374,6 +1496,7 @@ function flowLava(art, path) { // two copies of the lava picture sliding over ea
 }
 function arenaTops(VW, VH) { // the volcano and the spires, as things to sort among the creatures
   const A = arena, T = A.tile, v = visibleTiles(VW, VH + 160), out = [], art = arenaArt(A), C = art.crater;
+  if (room) out.push({ y: A.shrine.y - A.shrine.h / 2, draw: () => drawShrine(A.shrine) }, { y: A.shop.y - A.shop.h / 2, draw: () => drawStall(A.shop) });
   if (C) out.push({ y: C.y, draw: () => drawCrater(art, C) }); // nobody can stand inside it, so its middle sorts right for both sides
   for (let r = v.r0; r <= v.r1; r++) for (let c = v.c0; c <= v.c1; c++) if (A.grid[r][c] === 'R') out.push({ y: (r + 1) * T - 4, draw: () => drawSpire(c, r, T) });
   return out;
@@ -1493,6 +1616,9 @@ function drawEnemy(e) {
     ctx.restore();
   }
   if (e.icy && !(typeof fx3d !== 'undefined' && fx3d.on)) drawFx('frozen', time / 0.2, e.x, e.y, e.r * 2.4 + 6); // Ice Shot: almost frozen
+  if (time < e.stunUntil) for (let i = 0; i < 3; i++) { // stunned: stars circle over its head
+    const a = time * 7 + i * Math.PI * 2 / 3; ctx.fillStyle = i ? '#ffe27a' : '#fff'; ctx.fillRect(e.x + Math.cos(a) * e.r * 1.1 - 2, foot - size - 2 + Math.sin(a) * 4, 4, 4);
+  }
   if (e.mini) { // a mini-boss always shows its health, on a wider bar above its head
     const w = 84, y = foot - size - 12;
     ctx.fillStyle = '#1a0505'; ctx.fillRect(e.x - w / 2 - 2, y - 2, w + 4, 10);
@@ -1535,7 +1661,7 @@ function drawHud(W, H) {
   team.forEach((m, i) => {
     const s = SPECIES[m.id];
     ctx.fillStyle = TYPE_COLOR[s.type];
-    ctx.fillText(`${KEYS[i]}: ${s.name}  Lv ${m.level}  (${s.type})`, 16, 90 + i * 18);
+    ctx.fillText(`${KEYS[i]}: ${s.name} (${s.type})${orbs[s.type] ? `  +${orbs[s.type]}: ${ORB_TEXT[s.type](orbs[s.type])}` : ''}`, 16, 90 + i * 18);
   });
 
   // Skill bar: a box per key; the dark part shrinks as the skill gets ready
@@ -1556,7 +1682,7 @@ function drawHud(W, H) {
   });
   if (player.armorLeft > 0) { ctx.fillStyle = '#f93'; ctx.font = 'bold 14px system-ui'; ctx.fillText(`Magma Armor ${Math.ceil(player.armorLeft)}s`, W / 2, H - 84); }
 
-  if (arena && wave < lastWave() && state !== 'WAVE_BREAK') { // the stage timer: big, top centre
+  if (arena && wave < lastWave() && !room) { // the stage timer: big, top centre
     if (exit) drawArrow(W, H);
     ctx.textAlign = 'center'; ctx.font = 'bold 34px system-ui'; ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,.7)';
     const left = STAGE_LENGTH - waveTime, text = exit ? 'ESCAPE!' : fmtTime(Math.max(0, Math.ceil(left)));
@@ -1564,11 +1690,13 @@ function drawHud(W, H) {
     ctx.strokeText(text, W / 2, 44); ctx.fillText(text, W / 2, 44);
   }
 
+  if (room && exit) drawArrow(W, H);
   if (arena) { // your coins, top right; the number swells when one comes in
     const pop = Math.max(0, 1 - (time - coinAt) / 0.2), text = String(coins);
     ctx.textAlign = 'right'; ctx.font = `bold ${22 + 5 * pop}px system-ui`; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.fillStyle = '#ffd04a';
     ctx.strokeText(text, W - 18, 36); ctx.fillText(text, W - 18, 36);
     drawCoin(W - 34 - ctx.measureText(text).width, 28, 9, 0);
+    if (player.revive === 'ready') { ctx.font = 'bold 14px system-ui'; ctx.fillStyle = '#ffe9a0'; ctx.fillText('Revive ready', W - 18, 60); }
   }
 
   if (boss && boss.hp > 0) {
@@ -1582,9 +1710,9 @@ function drawHud(W, H) {
     ctx.globalAlpha = Math.min(1, banner.life); ctx.font = 'bold 28px system-ui';
     ctx.fillText(banner.text, W / 2, H * 0.3); ctx.globalAlpha = 1;
   }
-  if (state === 'WAVE_BREAK') {
+  if (state === 'WAVE_BREAK' && !room) {
     ctx.font = 'bold 20px system-ui';
-    ctx.fillText(`Next ${arena ? 'stage' : 'wave'} in ${Math.ceil(breakLeft)}…`, W / 2, H * 0.3 + 40);
+    ctx.fillText(`Next wave in ${Math.ceil(breakLeft)}…`, W / 2, H * 0.3 + 40);
   }
 }
 
@@ -1692,7 +1820,7 @@ window.game = {
     startWave(n);
   },
   // Live objects, for reading: change them only to set up a test on purpose.
-  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, pickups, coins, boss, exit, stats, progress,
+  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, pickups, coins, boss, exit, stats, orbs, progress,
                  choices: state === 'LEVEL_UP' ? currentChoices.map(u => u.name) : null }),
   isOpen, inPool, inLava: (x, y) => inLava(x, y), solidAt: (x, y) => !!arena && solidAt(arena, x, y), arenaSize: () => arena && { w: arena.w, h: arena.h }, SPECIES, SKILLS, MAPS, BASE_FORMS, MAX_TEAM,
 };
