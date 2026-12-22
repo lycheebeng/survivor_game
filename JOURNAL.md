@@ -2,6 +2,13 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: Cheaper orb upgrades, one per stage
+- **What:** an orb upgrade always costs 30 coins (it was 40, then 60, 80...), and the shrine sells one per stage (`ORB` `index.html:211`, `openOrbs` `:643`, `room.upgraded` in `updateRoom` `:630`). After you buy, the menu closes and the sign says "Orb upgraded". With 3 corridors, that is at most 3 upgrades a run for now.
+- **Why:** the owner found the upgrades too expensive.
+- **Checked:** arena tests 50/50, combat tests 10/10, `node tools/sim.js 5 1` 4/5 won (Volcano 1 of 2), no browser errors.
+- **Balance:** the bot wins 31 of 48 Volcano runs (28 before; that gap can be luck).
+- **Skills:** test-driven-development (the new rules), verify and claude-in-chrome (after the change).
+
 ## 2026-12-22: Orb upgrades instead of orb levels
 - **What:**
   - Orbs no longer level up or evolve from kills, and the "Train" card is gone. Level-ups offer 3 power cards (`rollChoices` `index.html:811`).

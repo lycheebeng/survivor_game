@@ -5,7 +5,7 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const mapFiles = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => fs.readFileSync(path.join(root, m[1]), 'utf8'));
-const peek = '\n;globalThis.__t = { spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
+const peek = '\n;globalThis.__t = { enterRoom, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
 
 function load({ W = 800, H = 600, maps = true } = {}) {
   const noop = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
@@ -398,15 +398,25 @@ test('a weak slow does not wipe out a stronger one', () => {
   hit(0.15, 2); hit(0.5, 1); if (e.slowBy !== 0.15) return 'overwritten'; run(game, 2.1); e.hp = 1e6; hit(0.5, 1); return e.slowBy === 0.5 ? '' : 'the old slow never ended';
 });
 const orbMenu = (seed = 1, money = 0) => { const env = backstage(seed); stepOn(env.game); tap(env.game, 1); tap(env.game, 1); env.t.setCoins(money); env.game.step(1); return env; }; // took fire at the shrine again
-test('after the free element, the shrine sells upgrades for the elements you have; each costs more, up to a limit', () => {
-  const { game, t } = orbMenu(1, 1e6), own = new Set(game.peek().team.map(m => game.SPECIES[m.id].type)), { orbs } = game.peek();
+test('after the free element, the shrine sells one upgrade for 30 coins, for an element you have', () => {
+  const { game, t } = orbMenu(1, 1000), own = new Set(game.peek().team.map(m => game.SPECIES[m.id].type)), total = () => Object.values(game.peek().orbs).reduce((a, b) => a + b);
   const c = game.peek().choices; if (!c || c.length !== own.size + 1 || c.at(-1) !== 'Done') return `choices: ${c}`;
-  const costs = []; for (let i = 0; i < 9; i++) { const had = t.coins(); tap(game, 1); costs.push(had - t.coins()); }
-  const paid = costs.filter(Boolean); if (paid.length !== 5 || paid.some((n, i) => i && n <= paid[i - 1])) return `paid ${costs}`;
-  if (Object.values(orbs).reduce((a, b) => a + b) !== 5) return `levels ${JSON.stringify(orbs)}`;
-  tap(game, game.peek().choices.length); if (game.peek().state !== 'WAVE_BREAK') return 'could not leave'; run(game, 1); if (game.peek().state !== 'WAVE_BREAK') return 'opened again by itself';
-  const p = game.peek().player, x = p.x; p.x = x - 150; game.step(2); p.x = x; game.step(2); if (game.peek().choices?.at(-1) !== 'Done') return 'did not reopen';
-  game.start('emberkit', 'volcano'); return Object.values(game.peek().orbs).every(n => n === 0) ? '' : 'levels carried into a new run';
+  tap(game, 1); if (t.coins() !== 970 || total() !== 1) return `paid ${1000 - t.coins()} for ${total()}`;
+  if (game.peek().state !== 'WAVE_BREAK') return 'the menu stayed open';
+  const p = game.peek().player, x = p.x; p.x = x - 150; game.step(2); p.x = x; game.step(2); if (game.peek().state !== 'WAVE_BREAK') return 'a second upgrade in the same corridor';
+  game.start('emberkit', 'volcano'); return total() === 0 ? '' : 'levels carried into a new run';
+});
+test('leaving the shrine without buying keeps your upgrade: step on again to use it', () => {
+  const { game } = orbMenu(1, 1000), p = game.peek().player, x = p.x; tap(game, game.peek().choices.length); run(game, 1); if (game.peek().state !== 'WAVE_BREAK') return 'opened again by itself';
+  p.x = x - 150; game.step(2); p.x = x; game.step(2); return game.peek().choices?.at(-1) === 'Done' ? '' : 'did not reopen';
+});
+test('the next corridor sells an upgrade again, still for 30 coins; an element stops at its highest level', () => {
+  const { game, t } = orbMenu(1, 1000), { orbs } = game.peek(); tap(game, 1);
+  const again = () => { t.enterRoom(); stepOn(game); tap(game, 1); tap(game, 1); game.step(1); };
+  again(); if (game.peek().choices?.at(-1) !== 'Done') return `no menu: ${game.peek().choices}`;
+  const had = t.coins(), n = orbs.fire; tap(game, 1); if (had - t.coins() !== 30 || orbs.fire !== n + 1) return `paid ${had - t.coins()}, fire ${orbs.fire}`;
+  again(); orbs.fire = 5; tap(game, game.peek().choices.length); const p = game.peek().player, x = p.x; p.x = x - 150; game.step(2); p.x = x; game.step(2);
+  const c = t.coins(); tap(game, 1); return t.coins() === c && orbs.fire === 5 ? '' : 'sold past the highest level';
 });
 test('without enough coins the shrine sells nothing', () => {
   const { game, t } = orbMenu(1, 5); for (let i = 1; i < game.peek().choices.length; i++) tap(game, i);

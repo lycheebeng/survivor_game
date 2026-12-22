@@ -209,7 +209,7 @@ const SHOP = { items: 4, rise: 0.5, reroll: 5 };          // items on show, pric
 const REVIVE = { cost: 150, hp: 0.5, safe: 2, push: 260 }; // once per run: back at half HP, seconds of safety, and how far monsters are thrown back from
 // Orb upgrades, bought with coins at the shrine between stages. orbs.fire = 2 means the fire upgrade was bought twice.
 const ORB = {
-  max: 5, cost: 40, rise: 0.5,  // most upgrades per element, first price, and how much of it each later one adds
+  max: 5, cost: 30,             // most upgrades per element, and the price of each; you can buy one per stage
   fire: 0.2,                    // +20% damage per level
   water: 0.1, slowTime: 1.5,    // monsters move 10% slower per level; lasts this long if the skill has no slow of its own
   air: 0.2, push: 60,           // +20% push (or pull) per level; skills without a push of their own get this much per level
@@ -553,7 +553,7 @@ let wave, waveTime, breakLeft, boss, banner, map, starter;
 let exit = null, lastExit = null; // the open gate you must run to (null = all closed), and the one before it
 let coins = 0, coinAt = -9;       // your money this run, and when the last coin came in (the counter pops)
 let stageLog = { coins: 0, minis: 0, openAt: 0 }; // this stage: coins picked up, mini-bosses beaten, when the gate opened
-let room = null;   // while you are backstage: { clock, picked, inShrine, inShop, stock, rerolls }; see enterRoom()
+let room = null;   // while you are backstage: { clock, picked, upgraded, inShrine, inShop, stock, rerolls }; see enterRoom()
 let orbs = { fire: 0, water: 0, air: 0, earth: 0 }; // orb upgrades bought this run, by element; see ORB
 let bought = {};   // how many of each shop item you have bought this run
 let zones = [], timers = [], pickerQueue = [];
@@ -623,30 +623,30 @@ function leaveStage() { // through the gate: the swarm and any coins still on th
 // ---------- Backstage: a corridor between stages with the element shrine, the shop and the door ----------
 // `arena` points at the corridor while you are in it, and `exit` at the place to go next, for the arrow.
 function enterRoom() {
-  room = { clock: time, picked: false, inShrine: false, inShop: false, stock: null, rerolls: 0 };
+  room = { clock: time, picked: false, upgraded: false, inShrine: false, inShop: false, stock: null, rerolls: 0 };
   arena = ARENAS.backstage; exit = arena.shrine;
   Object.assign(player, arenaStart(arena));
 }
 function updateRoom() { // what are you standing on?
   if (!room.picked) { if (touches(player, arena.shrine)) { room.picked = true; exit = arena.shop; openReward(); } return; }
   const wasShrine = room.inShrine; room.inShrine = touches(player, arena.shrine);
-  if (room.inShrine && !wasShrine) openOrbs(); // right after the free element, and again whenever you step back on
+  if (room.inShrine && !wasShrine && !room.upgraded) openOrbs(); // right after the free element, and whenever you step back on, until you buy one
   const was = room.inShop; room.inShop = touches(player, arena.shop);
   if (room.inShop && !was) { exit = arena.gates[0]; openShop(); }
   if (touches(player, arena.gates[0])) { time = room.clock; coinAt = -9; startWave(wave + 1); } // the clock goes back: time in here doesn't make monsters tougher
 }
 const priceOf = item => Math.round(item.cost * (1 + SHOP.rise * (bought[item.name] || 0)));
-function forSale(name, text, cost, buy, again, no) { // one thing to buy in a popup, which then opens `again`; no = why you can't have it, if there is a reason
+function forSale(name, text, cost, buy, again, no) { // one thing to buy in a popup, which then runs `again`; no = why you can't have it, if there is a reason
   const off = no || (coins < cost ? `${cost - coins} coins short` : '');
   return { name, off, text: `${text}<span class="price">${cost} coins${off ? ` (${off})` : ''}</span>`, apply: () => { coins -= cost; buy(); sfx('coin', 0.6); again(); } };
 }
-function openOrbs() { // the shrine: upgrade the elements you carry
+function openOrbs() { // the shrine: upgrade one of the elements you carry, once per stage
   const own = TYPES.filter(t => team.some(m => SPECIES[m.id].type === t));
-  openPicker(`Upgrade your orbs: you have ${coins} coins`, [
+  openPicker(`Upgrade one orb: you have ${coins} coins`, [
     ...own.map(t => {
       const n = orbs[t], full = n >= ORB.max;
       return forSale(`${t[0].toUpperCase() + t.slice(1)} orb +${full ? n : n + 1}`, `All ${t} attacks: ${ORB_TEXT[t](full ? n : n + 1)}${n && !full ? ` (now ${ORB_TEXT[t](n)})` : ''}`,
-        Math.round(ORB.cost * (1 + ORB.rise * n)), () => orbs[t]++, openOrbs, full ? 'highest level' : '');
+        ORB.cost, () => { orbs[t]++; room.upgraded = true; }, () => {}, full ? 'highest level' : '');
     }),
     { name: 'Done', text: 'Walk on to the shop', apply: () => {} },
   ]);
@@ -1450,7 +1450,7 @@ function drawPads() { // the corridor's two floor pads (the next one pulses), an
     ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(p.x, p.y, 30, 30, 0, 0, Math.PI * 2); ctx.moveTo(p.x, p.y - 30); ctx.lineTo(p.x + 30, p.y); ctx.lineTo(p.x, p.y + 30); ctx.lineTo(p.x - 30, p.y); ctx.closePath(); ctx.stroke();
     ctx.globalAlpha = 1;
   };
-  pad(arena.shrine, '#b9a4ff', false); pad(arena.shop, '#ffd04a', false);
+  pad(arena.shrine, '#b9a4ff', room.upgraded); pad(arena.shop, '#ffd04a', false);
   if (room.picked) drawExit(arena.gates[0]);
 }
 function drawShrine(p) { // an altar with the four elements circling over it
@@ -1475,7 +1475,7 @@ function drawRoomLights() { // on top of the darkness: a sign over each place, a
   };
   const { shrine, shop, gates: [door] } = arena;
   glowAt(shop.x, shop.y - 120, 90, '#ffb347', 0.35);
-  sign(shrine, shrine.y - shrine.h / 2 - 112, room.picked ? 'Upgrade orbs' : 'Pick an element', '#d9ccff');
+  sign(shrine, shrine.y - shrine.h / 2 - 112, room.upgraded ? 'Orb upgraded' : room.picked ? 'Upgrade an orb' : 'Pick an element', '#d9ccff');
   sign(shop, shop.y - shop.h / 2 - 106, 'Shop', '#ffd04a');
   sign({ x: door.x - 24 }, door.y - door.h / 2 - 14, wave < STAGES ? `Stage ${wave + 1}` : 'Boss', room.picked ? '#bff0ff' : '#998');
 }
