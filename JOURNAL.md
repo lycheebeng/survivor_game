@@ -2,11 +2,55 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: Slower levelling, orb prices double
+- **What:**
+  - Level-ups cost 5, 15, 25, 35... XP, 10 more each time (`xpNeeded` `index.html:691`); it was 10, 15, 20... This applies to all maps.
+  - An element's first orb upgrade costs 30 coins and each next one double: 60, 120, 240, 480 (`ORB` `:211`, `openOrbs` `:649`). Each element counts on its own. Still one upgrade per stage.
+  - Volcano monsters have less HP from stage 2 on (`STAGE_HP` `:192`: 0.22, 0.45, 1.1; was 0.35, 0.7, 1.6), because fewer levels mean fewer damage cards.
+- **Why:** the owner felt levelling was too fast. It sped up during a run: about 20s a level in stage 1, 11s in stage 3. The new rule is the one Vampire Survivors uses up to level 20, without its extra XP walls.
+- **Checked:** arena tests 52/52, combat tests 10/10, `node tools/sim.js 5 1` 5/5 won (Volcano 1 of 1), no browser errors.
+- **Balance:** the bot wins 25 of 48 Volcano runs (27 to 31 before). Stage 3 now ends at level 18 (was 24), about 15s a level.
+- **Still open:** levelling still speeds up a little in stage 3.
+- **Skills:** test-driven-development (the new rules), verify and claude-in-chrome (after the change).
+
+## 2026-12-22: Cheaper orb upgrades, one per stage
+- **What:** an orb upgrade always costs 30 coins (it was 40, then 60, 80...), and the shrine sells one per stage (`ORB` `index.html:211`, `openOrbs` `:643`, `room.upgraded` in `updateRoom` `:630`). After you buy, the menu closes and the sign says "Orb upgraded". With 3 corridors, that is at most 3 upgrades a run for now.
+- **Why:** the owner found the upgrades too expensive.
+- **Checked:** arena tests 50/50, combat tests 10/10, `node tools/sim.js 5 1` 4/5 won (Volcano 1 of 2), no browser errors.
+- **Balance:** the bot wins 31 of 48 Volcano runs (28 before; that gap can be luck).
+- **Skills:** test-driven-development (the new rules), verify and claude-in-chrome (after the change).
+
 ## 2026-12-22: Seed testing kit
 - **What:** new `docs/seed-testing-kit.md`, a ready-to-paste prompt and a file list for adding seeded headless play-testing (`random()`, `window.game`, `tools/sim.js`, the verify skill) to another project. No game code changed.
 - **Why:** you want to reuse the seed testing in other projects.
 - **Also:** the verify skill moved to your user-level folder (`C:\Users\pc\.claude\skills\verify\SKILL.md`), rewritten so it fits any game with a `tools/sim.js`. This game's browser-check details moved into `CLAUDE.md` (the "Verify" line). The project copy `.claude/skills/verify/` is deleted.
 - **Skills:** none. Docs and skill files written from `tools/sim.js` and the old verify skill.
+
+## 2026-12-22: Orb upgrades instead of orb levels
+- **What:**
+  - Orbs no longer level up or evolve from kills, and the "Train" card is gone. Level-ups offer 3 power cards (`rollChoices` `index.html:811`).
+  - The shrine now also sells orb upgrades, up to +5 per element (`ORB` `:211`, `openOrbs` `:643`): fire +20% damage, water 10% slower monsters, air +20% push, earth +0.2s stun per level. Skills made of two elements get both (`also` in `SKILLS`, `hitEnemy` `:1093`).
+  - Stunned monsters show stars (`:1619`), don't move and don't hurt you. After a stun they can't be stunned again for 1.5s. The boss can't be stunned or pushed.
+  - Each level-up gives +2 max HP and +2 HP (`HP_PER_LEVEL` `:226`).
+  - 1.2 times as many monsters every 30 seconds, on all maps (`SPAWN` `:224`), up to 10 a second.
+  - Volcano monsters have less HP in stages 2 and 3 (`STAGE_HP` `:192`): the old numbers were set for levelled-up orbs.
+- **Why:** the owner's request: orbs choose your skills, cards and coins make you stronger.
+- **Checked:** arena tests 48/48 (10 new), combat tests 10/10, `node tools/sim.js 5 1` 3/5 won (Volcano 1 of 3), no browser errors.
+- **Balance:** the bot, buying at random, wins 28 of 48 Volcano runs. Fire at +5 from the start: 17 of 24. Water 13, earth 13, air 11 of 24: no clear gain for this bot, which doesn't use the breathing room.
+- **Still open:** one of 8 forced Sea runs (Drizzlet, seed 6) ran out of time at the boss at level 5: probably too little damage, not looked into. None of 48 mixed runs did (`node tools/sim.js 12` with 1, 100, 200, 300). If water, air or earth feel weak in real play, raise their numbers in `ORB`.
+- **Skills:** test-driven-development (the new rules), verify and claude-in-chrome (after the change).
+
+## 2026-12-22: Backstage corridor and shop (slice 4)
+- **What (Volcano only):**
+  - After the "Stage complete" card you walk a red carpet: element shrine, shop, door (`maps/backstage.js`, `enterRoom` `index.html:606`, `updateRoom` `:611`). No monsters and no countdown. The door opens once you have picked an element; the shop can be skipped.
+  - The shop shows 4 of 7 items, plus Revive and Reroll (`WARES` `:198`, `SHOP` `:207`, `openShop` `:618`). Each repeat buy of an item costs more, and so does each reroll.
+  - Revive (`REVIVE` `:208`, `useRevive` `:633`): once per run you stand up at half HP, monsters are thrown back and you are safe for 2 seconds.
+  - Drawn in code: `drawPads` `:1436`, `drawShrine` `:1447`, `drawStall` `:1456`, `drawRoomLights` `:1463`.
+- **Why:** slice 4 of the arena design. Coins now have a use, and there is a rest between fights.
+- **Checked:** arena tests 38/38 (12 new), combat tests 10/10, `node tools/sim.js 5 1` 4/5 won (Volcano 1 of 2), other maps play exactly as before, no browser errors.
+- **Balance:** the bot, buying at random, wins 29 of 48 Volcano runs, and 27 of 48 with buying switched off, so random buying hardly helps. The 20 of 48 noted in slice 3 was partly luck. Prices 1.4 times higher gave 30 of 48.
+- **Still open:** a player who buys wisely gets more from the shop than the bot does. If the Volcano gets too easy, raise the costs in `WARES` or the numbers in `STAGE_HP`.
+- **Skills:** writing-plans (starting the slice), test-driven-development (the rules), verify and claude-in-chrome (after the change; found "ESCAPE!" still showing in the corridor).
 
 ## 2026-12-22: Coins and the "Stage complete" card (slice 3)
 - **What (Volcano only):**

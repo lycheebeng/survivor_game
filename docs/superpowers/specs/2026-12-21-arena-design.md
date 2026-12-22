@@ -35,7 +35,7 @@ The endless field turns into closed element arenas played in timed stages, in th
 - **Stages:** each map has stages 1–3, each 2:00 long, in the same arena with the exit in a new place each time. Then comes a boss stage with no timer, and killing the boss moves you on.
 - **Death:** ends the run. The next run starts at the Volcano with a fresh team, and coins reset.
 - **Removed:** the map-pick screen and map unlocks. Records keep the furthest map reached.
-- **Carried between maps:** team, levels, skills, items and coins.
+- **Carried between maps:** team, trainer level, orb upgrades, skills, items and coins.
 - **Enemies:** they get stronger on each map, and 60% stay the home element.
 - **Map rules:** Sea, Cloud and Mountain keep their rules, placed by hand in their arenas.
 
@@ -51,7 +51,7 @@ The endless field turns into closed element arenas played in timed stages, in th
   - Shots fly over everything.
 - **Spawns:** monsters come from set spawn points (vents, wall cracks), always off-screen.
 - **Mini-boss:** 1 per stage at about halfway (stage 3 may have 2). It is an evolved form with extra HP and a health bar, and it drops a coin pile.
-- **Waves:** there are no mid-stage wave breaks. Creature level-ups and evolutions still happen live.
+- **Waves:** there are no mid-stage wave breaks. Orbs no longer level up or evolve (changed 2026-12-22): each element is upgraded with coins at the shrine.
 - **Pickups:** kills give XP automatically. Coins drop and are picked up with the magnet; any coins still on the floor vanish when you exit.
 - **Escape:** at 0:00 the timer reads ESCAPE!, one of 4 gates opens at random with an on-screen arrow, and spawns turn into a chasing swarm until you go through. There is no escape timer.
 - **HUD:** big timer in the centre, "Volcano 2/3" on the left, coins on the right. Team HP stays where it is.
