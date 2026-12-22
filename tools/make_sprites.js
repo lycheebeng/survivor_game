@@ -2,6 +2,10 @@
 // Run: node tools/make_sprites.js            (writes the sprites)
 //      node tools/make_sprites.js sheet.png  (also writes an 8x preview of all of them)
 // Each letter is a colour from PALETTE, '.' is see-through. A dark outline is added automatically.
+// OLD: the monsters now come from tools/make_monsters.js and the trainer from tools/fix_trainer_sheet.py.
+// This script would overwrite both, so it only runs with --old as the last argument.
+if (process.argv[process.argv.length - 1] !== '--old') { console.error('Old script: it would overwrite the current sprites. Use tools/make_monsters.js.'); process.exit(1); }
+process.argv.pop();
 const fs = require('fs'), zlib = require('zlib'), path = require('path');
 
 const PALETTE = {
