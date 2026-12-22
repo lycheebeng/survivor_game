@@ -5,7 +5,7 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const mapFiles = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => fs.readFileSync(path.join(root, m[1]), 'utf8'));
-const peek = '\n;globalThis.__t = { spawnEnemy, dropLoot, SKILLS, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
+const peek = '\n;globalThis.__t = { spawnEnemy, dropLoot, SKILLS, coins: () => coins, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
 
 function load({ W = 800, H = 600, maps = true } = {}) {
   const noop = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
@@ -127,11 +127,10 @@ test('dashing into the open gate works, and the dash does not carry on afterward
 test('a level-up on the same frame as the gate does not lose the pick or the next stage', () => {
   const { game } = load(); game.seed(1); game.start('emberkit', 'volcano'); const s = game.peek(); s.player.hp = s.player.maxHp = 1e9; s.player.level = 999;
   run(game, 121); const e = game.peek().exit; s.player.level = 1; s.player.xp = 0; s.pickups.length = 0;
-  s.player.x = e.x + e.inX * 29; s.player.y = e.y + e.inY * 29;
-  for (let i = 0; i < 12; i++) s.pickups.push({ x: 24.5 * 32, y: 24.5 * 32, r: 5, v: 5 });
-  walkOut(game); let picks = 0;
+  const off = (e.inX ? e.w : e.h) / 2 + s.player.r + 1; s.player.x = e.x + e.inX * off; s.player.y = e.y + e.inY * off; s.player.xp = 60; // touching the gate, with enough XP for 3 levels: both count on the next frame
+  game.step(1); if (game.peek().exit || s.player.level !== 2) return 'not the same frame'; let picks = 0;
   for (let i = 0; i < 600 && game.peek().wave === 1; i++) { if (game.peek().state === 'LEVEL_UP') { picks++; game.press('1', true); game.press('1', false); } else game.step(1); }
-  return game.peek().wave === 2 && picks >= 3 ? '' : `${game.peek().state}, ${picks} picks`;
+  return game.peek().wave === 2 && picks >= 6 && s.player.level === 4 ? '' : `${game.peek().state}, ${picks} picks`;
 });
 test('mini-bosses: one in stages 1 and 2, two in stage 3, none with the boss; evolved and tough', () => {
   for (const [n, want] of [[1, 1], [2, 1], [3, 2], [4, 0]]) {
@@ -154,13 +153,59 @@ test('during the escape more monsters come, and they run faster', () => {
   const e = t.enemies()[0], p = game.peek().player; t.enemies().length = 1; p.x = 24.5 * 32; p.y = 26.5 * 32; e.x = p.x - 300; e.y = p.y; e.mode = 'chase'; e.lungeCd = 1e9; e.kx = e.ky = 0;
   const { x, y } = e; game.step(1); return Math.hypot(e.x - x, e.y - y) * 60 > e.speed * 1.1 ? '' : 'no faster';
 });
-test('kills once the gate is open give no gems and no orb levels, so staying behind is no way to farm', () => {
-  const { game, t } = stage(), m = { id: 'blazefang', level: 1, kills: 0 }, team = game.peek().team;
-  const kill = n => { const g = game.peek().pickups; g.length = 0; const lvl = m.level; team.push(m);
-    for (let i = 0; i < n; i++) t.dropLoot(t.spawnEnemy('emberkit'), m); t.enemies().length = 0; team.length = 0; return [g.length, m.level - lvl]; };
-  const before = kill(30); game.peek().pickups.length = 0; run(game, 121); if (!game.peek().exit) return 'no gate';
-  const after = kill(30);
-  return before[0] === 30 && before[1] === 2 && !after[0] && !after[1] ? '' : `gems and levels from 30 kills: ${before} before, ${after} during the escape`;
+const kill = (t, n, o = {}, owner) => { for (let i = 0; i < n; i++) t.dropLoot(Object.assign(t.spawnEnemy(o.id || 'emberkit'), o), owner); t.enemies().length = 0; }; // n monsters die where they spawned
+const floorCoins = game => game.peek().pickups.reduce((a, p) => a + (p.coin ? p.v : 0), 0);
+test('kills once the gate is open give no XP, no coins and no orb levels, so staying behind is no way to farm', () => {
+  const { game, t } = stage(), s = game.peek(), m = { id: 'blazefang', level: 1, kills: 0 };
+  const loot = () => { s.pickups.length = 0; const xp = s.player.xp, lvl = m.level; s.team.push(m); kill(t, 60, {}, m); s.team.length = 0; return [s.player.xp - xp, m.level - lvl, floorCoins(game) > 0]; };
+  const before = loot(); game.peek().pickups.length = 0; run(game, 121); if (!game.peek().exit) return 'no gate';
+  s.pickups = game.peek().pickups; const after = loot();
+  return before.join() === '60,4,true' && after.join() === '0,0,false' ? '' : `XP, orb levels, coins from 60 kills: ${before} before, ${after} during the escape`;
+});
+test('in the arena kills give XP at once and drop no gems; open maps still drop gems and never coins', () => {
+  const { game, t } = stage(), p = game.peek().player; kill(t, 50); kill(t, 1, { id: 'blazefang' });
+  if (p.xp !== 53) return `${p.xp} XP from 50 small and 1 evolved`;
+  if (game.peek().pickups.some(g => !g.coin)) return 'gems in the arena';
+  const o = load(); o.game.seed(1); o.game.start('drizzlet', 'cloud'); kill(o.t, 50);
+  return o.game.peek().pickups.length === 50 && !floorCoins(o.game) && o.game.peek().player.xp === 0 ? '' : 'the open map changed';
+});
+test('XP from a kill opens the level-up pick, one pick for each level', () => {
+  const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano'); const p = game.peek().player; kill(t, 25); game.step(1); let picks = 0; // 10 + 15 XP = 2 levels
+  for (let i = 0; i < 9 && game.peek().state === 'LEVEL_UP'; i++) { picks++; game.press('1', true); game.press('1', false); }
+  return picks === 2 && p.level === 3 && p.xp === 0 && game.peek().state === 'PLAYING' ? '' : `${picks} picks, level ${p.level}, ${p.xp} XP left`;
+});
+test('coins: some monsters drop one, evolved ones drop more, a mini-boss drops a pile even during the escape', () => {
+  const { game, t } = stage(), drop = (n, o) => { game.peek().pickups.length = 0; kill(t, n, o); return floorCoins(game); };
+  const small = drop(200), evolved = drop(200, { id: 'blazefang' }), pile = drop(1, { id: 'blazefang', mini: true });
+  if (!(small > 20 && small < 150 && evolved > small * 1.5 && pile >= 10)) return `${small} from 200 small, ${evolved} from 200 evolved, ${pile} from a mini-boss`;
+  run(game, 121); return drop(1, { id: 'blazefang', mini: true }) === pile ? '' : 'no pile during the escape';
+});
+test('the boss stage has no timer, so its monsters drop no coins', () => {
+  const { game, t } = stage(4); game.peek().pickups.length = 0; kill(t, 200); return floorCoins(game) ? 'coins' : '';
+});
+test('near coins fly to you and are counted, far ones stay; a new run starts with none', () => {
+  const { game, t } = stage(), { player, pickups } = game.peek();
+  pickups.push({ x: player.x + 80, y: player.y, r: 6, v: 3, coin: true }, { x: player.x + 200, y: player.y, r: 6, v: 5, coin: true });
+  run(game, 1); if (t.coins() !== 3 || floorCoins(game) !== 5) return `${t.coins()} collected, ${floorCoins(game)} on the floor`;
+  if (player.xp) return 'coins gave XP';
+  game.start('emberkit', 'volcano'); return t.coins() || floorCoins(game) ? 'coins carried into a new run' : '';
+});
+test('after the gate: floor coins vanish, the card pays collected coins plus bonuses once, then the element pick', () => {
+  const { game, t } = stage(), { player } = game.peek(); run(game, 121);
+  game.peek().pickups.push({ x: player.x, y: player.y, r: 6, v: 7, coin: true }); game.step(2);
+  game.peek().pickups.push({ x: 100, y: 100, r: 6, v: 50, coin: true });
+  const had = t.coins(); walkOut(game); const s = game.peek();
+  if (floorCoins(game)) return 'coins left on the floor';
+  if (s.state !== 'LEVEL_UP' || s.choices.length !== 1) return `no card: ${s.state}, ${s.choices}`;
+  const paid = t.coins() - had; if (paid <= 0) return 'no bonus';
+  game.press('1', true); game.press('1', false);
+  return game.peek().choices?.length === 4 && t.coins() === had + paid ? '' : `then ${game.peek().choices}, ${t.coins()} coins`;
+});
+test('bonuses: more for a later stage, for beating every mini-boss, and for a quick escape', () => {
+  const { t } = stage();
+  const sum = (...a) => t.stageRewards(...a).reduce((n, row) => n + row[1], 0); // stage, mini-bosses beaten, seconds the escape took
+  const slow = sum(1, 0, 60);
+  return slow > 0 && sum(2, 0, 60) > slow && sum(1, 1, 60) > slow && sum(1, 0, 5) > slow && sum(3, 1, 60) === sum(3, 0, 60) ? '' : 'wrong bonuses';
 });
 test('monsters are tougher in stage 3, as your attacks have grown a lot by then', () => {
   const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano');
