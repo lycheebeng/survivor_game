@@ -87,8 +87,8 @@ test('small enemies and the giant find their way round the crater', () => {
 test('every floor and bridge tile can be walked to without touching lava', () => {
   const { t, game } = scene(0, 0); const A = t.arena(), seen = new Set(), P = game.peek().player;
   const q = [[Math.floor(P.x / 32), Math.floor(P.y / 32)]];
-  while (q.length) { const [c, r] = q.pop(), k = r * A.cols + c; if (seen.has(k) || !'.='.includes(A.grid[r][c])) continue; seen.add(k); q.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]); }
-  const all = A.grid.join('').replace(/[^.=]/g, '').length;
+  while (q.length) { const [c, r] = q.pop(), k = r * A.cols + c; if (seen.has(k) || !'.=V'.includes(A.grid[r][c])) continue; seen.add(k); q.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]); }
+  const all = A.grid.join('').replace(/[^.=V]/g, '').length;
   return seen.size === all ? '' : `${all - seen.size} tiles cut off`;
 });
 test('a freeze never changes stepped game time, so seeds still replay', () => {
