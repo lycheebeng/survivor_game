@@ -2,6 +2,17 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: Slower levelling, orb prices double
+- **What:**
+  - Level-ups cost 5, 15, 25, 35... XP, 10 more each time (`xpNeeded` `index.html:691`); it was 10, 15, 20... This applies to all maps.
+  - An element's first orb upgrade costs 30 coins and each next one double: 60, 120, 240, 480 (`ORB` `:211`, `openOrbs` `:649`). Each element counts on its own. Still one upgrade per stage.
+  - Volcano monsters have less HP from stage 2 on (`STAGE_HP` `:192`: 0.22, 0.45, 1.1; was 0.35, 0.7, 1.6), because fewer levels mean fewer damage cards.
+- **Why:** the owner felt levelling was too fast. It sped up during a run: about 20s a level in stage 1, 11s in stage 3. The new rule is the one Vampire Survivors uses up to level 20, without its extra XP walls.
+- **Checked:** arena tests 52/52, combat tests 10/10, `node tools/sim.js 5 1` 5/5 won (Volcano 1 of 1), no browser errors.
+- **Balance:** the bot wins 25 of 48 Volcano runs (27 to 31 before). Stage 3 now ends at level 18 (was 24), about 15s a level.
+- **Still open:** levelling still speeds up a little in stage 3.
+- **Skills:** test-driven-development (the new rules), verify and claude-in-chrome (after the change).
+
 ## 2026-12-22: Cheaper orb upgrades, one per stage
 - **What:** an orb upgrade always costs 30 coins (it was 40, then 60, 80...), and the shrine sells one per stage (`ORB` `index.html:211`, `openOrbs` `:643`, `room.upgraded` in `updateRoom` `:630`). After you buy, the menu closes and the sign says "Orb upgraded". With 3 corridors, that is at most 3 upgrades a run for now.
 - **Why:** the owner found the upgrades too expensive.

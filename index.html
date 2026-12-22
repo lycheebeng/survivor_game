@@ -189,7 +189,7 @@ const HOME_CHANCE = 0.6;    // share of spawns that are the map's own element
 // `wave` counts them (1, 2, 3, then 4 = the boss). At 0:00 a gate opens and you must run to it; see openExit().
 const STAGES = 3, STAGE_LENGTH = 120;        // seconds per stage
 const STAGE_EVOLVED = [0, 0, 0.12, 0.25, 0.3]; // chance of an evolved monster, by stage
-const STAGE_HP = [0, 1, 0.35, 0.7, 1.6];       // monster HP times this, by stage: low in stage 2, where the crowd (SPAWN) grows faster than your damage cards
+const STAGE_HP = [0, 1, 0.22, 0.45, 1.1];      // monster HP times this, by stage: low in stage 2, where the crowd (SPAWN) grows faster than your damage cards
 const MINI_AT = [[], [60], [60], [45, 80], []];  // when mini-bosses arrive (seconds into each stage)
 const MINI = { hp: 6, r: 1.8, dmg: 1.5, speed: 60, xp: 10 }; // hp, size and damage are times a normal evolved monster's
 const SWARM = { every: 0.15, speed: 1.6 };   // while a gate is open: seconds between spawns, and how much faster they chase
@@ -209,7 +209,7 @@ const SHOP = { items: 4, rise: 0.5, reroll: 5 };          // items on show, pric
 const REVIVE = { cost: 150, hp: 0.5, safe: 2, push: 260 }; // once per run: back at half HP, seconds of safety, and how far monsters are thrown back from
 // Orb upgrades, bought with coins at the shrine between stages. orbs.fire = 2 means the fire upgrade was bought twice.
 const ORB = {
-  max: 5, cost: 30,             // most upgrades per element, and the price of each; you can buy one per stage
+  max: 5, cost: 30, rise: 2,    // most upgrades per element, the first one's price, and how many times dearer each later one is; you can buy one per stage
   fire: 0.2,                    // +20% damage per level
   water: 0.1, slowTime: 1.5,    // monsters move 10% slower per level; lasts this long if the skill has no slow of its own
   air: 0.2, push: 60,           // +20% push (or pull) per level; skills without a push of their own get this much per level
@@ -646,7 +646,7 @@ function openOrbs() { // the shrine: upgrade one of the elements you carry, once
     ...own.map(t => {
       const n = orbs[t], full = n >= ORB.max;
       return forSale(`${t[0].toUpperCase() + t.slice(1)} orb +${full ? n : n + 1}`, `All ${t} attacks: ${ORB_TEXT[t](full ? n : n + 1)}${n && !full ? ` (now ${ORB_TEXT[t](n)})` : ''}`,
-        ORB.cost, () => { orbs[t]++; room.upgraded = true; }, () => {}, full ? 'highest level' : '');
+        ORB.cost * ORB.rise ** n, () => { orbs[t]++; room.upgraded = true; }, () => {}, full ? 'highest level' : '');
     }),
     { name: 'Done', text: 'Walk on to the shop', apply: () => {} },
   ]);
@@ -688,7 +688,7 @@ function openStageCard() { // pays the bonuses, shows the sum, then you walk the
     row(['Coins collected', stageLog.coins]) + bonuses.map(b => row([b[0], '+' + b[1]])).join('') + row(['Your coins', coins], 'total'));
 }
 
-const xpNeeded = lvl => 5 + lvl * 5;
+const xpNeeded = lvl => lvl * 10 - 5; // 5, 15, 25...: 10 more each level, as in Vampire Survivors
 
 // ---------- Q Dash, and the team skills on W / E / R ----------
 const DASH_CD = 4, DASH_TIME = 0.18, DASH_SPEED = 900;  // about 160px, invulnerable while dashing

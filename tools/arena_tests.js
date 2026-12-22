@@ -5,7 +5,7 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const mapFiles = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => fs.readFileSync(path.join(root, m[1]), 'utf8'));
-const peek = '\n;globalThis.__t = { enterRoom, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
+const peek = '\n;globalThis.__t = { enterRoom, xpNeeded, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
 
 function load({ W = 800, H = 600, maps = true } = {}) {
   const noop = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
@@ -186,7 +186,7 @@ test('in the arena kills give XP at once and drop no gems; open maps still drop 
   return o.game.peek().pickups.length === 50 && !floorCoins(o.game) && o.game.peek().player.xp === 0 ? '' : 'the open map changed';
 });
 test('XP from a kill opens the level-up pick, one pick for each level', () => {
-  const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano'); const p = game.peek().player; kill(t, 25); game.step(1); let picks = 0; // 10 + 15 XP = 2 levels
+  const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano'); const p = game.peek().player; kill(t, 20); game.step(1); let picks = 0; // 5 + 15 XP = 2 levels
   for (let i = 0; i < 9 && game.peek().state === 'LEVEL_UP'; i++) { picks++; game.press('1', true); game.press('1', false); }
   return picks === 2 && p.level === 3 && p.xp === 0 && game.peek().state === 'PLAYING' ? '' : `${picks} picks, level ${p.level}, ${p.xp} XP left`;
 });
@@ -226,7 +226,7 @@ test('bonuses: more for a later stage, for beating every mini-boss, and for a qu
 test('monsters are tougher in stage 3, as your attacks have grown a lot by then', () => {
   const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano');
   const hp = n => { game.skipToWave(n); return t.spawnEnemy('emberkit').maxHp / (1 + game.peek().time / 90) / game.SPECIES.emberkit.hp; };
-  const got = [2, 3, 4].map(n => +hp(n).toFixed(2)); return got.join() === '0.35,0.7,1.6' ? '' : 'HP times ' + got;
+  const got = [2, 3, 4].map(n => +hp(n).toFixed(2)); return got.join() === '0.22,0.45,1.1' ? '' : 'HP times ' + got;
 });
 test('after stage 3 comes the boss, with no timer; beating it wins', () => {
   const { game } = stage(3); run(game, 121); walkOut(game);
@@ -338,7 +338,7 @@ test('orbs have no levels: kills and level-up cards never train them', () => {
   const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano'); const { team, player } = game.peek(); player.hp = player.maxHp = 1e9;
   if ('level' in team[0]) return 'an orb still has a level';
   let cards = 0;
-  for (let i = 0; i < 40; i++) { player.xp = 5 + player.level * 5; game.step(1); if (game.peek().choices.length !== 3) return 'not 3 cards'; if (game.peek().choices.some(c => /Train/.test(c))) return 'a Train card'; cards++; tap(game, 1); t.enemies().length = 0; }
+  for (let i = 0; i < 40; i++) { player.xp = player.level * 10 - 5; game.step(1); if (game.peek().choices.length !== 3) return 'not 3 cards'; if (game.peek().choices.some(c => /Train/.test(c))) return 'a Train card'; cards++; tap(game, 1); t.enemies().length = 0; }
   return cards === 40 && team[0].id === 'emberkit' ? '' : `${cards} level-ups, orb is ${team[0].id}`;
 });
 test('each level-up gives +2 max HP and +2 HP', () => {
@@ -406,15 +406,25 @@ test('after the free element, the shrine sells one upgrade for 30 coins, for an 
   const p = game.peek().player, x = p.x; p.x = x - 150; game.step(2); p.x = x; game.step(2); if (game.peek().state !== 'WAVE_BREAK') return 'a second upgrade in the same corridor';
   game.start('emberkit', 'volcano'); return total() === 0 ? '' : 'levels carried into a new run';
 });
+test('each level needs 10 more XP than the last: 5, 15, 25...', () => {
+  const { t } = orbMenu(1, 0), need = [1, 2, 3, 10, 20].map(t.xpNeeded).join(); return need === '5,15,25,95,195' ? '' : need;
+});
 test('leaving the shrine without buying keeps your upgrade: step on again to use it', () => {
   const { game } = orbMenu(1, 1000), p = game.peek().player, x = p.x; tap(game, game.peek().choices.length); run(game, 1); if (game.peek().state !== 'WAVE_BREAK') return 'opened again by itself';
   p.x = x - 150; game.step(2); p.x = x; game.step(2); return game.peek().choices?.at(-1) === 'Done' ? '' : 'did not reopen';
 });
-test('the next corridor sells an upgrade again, still for 30 coins; an element stops at its highest level', () => {
+test('the price doubles with each level of that element only: 30, 60, 120, 240, 480', () => {
+  for (const [fire, water, want] of [[0, 4, 30], [1, 0, 60], [2, 0, 120], [3, 0, 240], [4, 0, 480]]) {
+    const { game, t } = orbMenu(1, 1000), p = game.peek().player, x = p.x; tap(game, game.peek().choices.length); Object.assign(game.peek().orbs, { fire, water });
+    p.x = x - 150; game.step(2); p.x = x; game.step(2); tap(game, 1); if (1000 - t.coins() !== want) return `fire +${fire + 1} cost ${1000 - t.coins()}`;
+  }
+  return '';
+});
+test('the next corridor sells an upgrade again, now at the doubled price; an element stops at its highest level', () => {
   const { game, t } = orbMenu(1, 1000), { orbs } = game.peek(); tap(game, 1);
   const again = () => { t.enterRoom(); stepOn(game); tap(game, 1); tap(game, 1); game.step(1); };
   again(); if (game.peek().choices?.at(-1) !== 'Done') return `no menu: ${game.peek().choices}`;
-  const had = t.coins(), n = orbs.fire; tap(game, 1); if (had - t.coins() !== 30 || orbs.fire !== n + 1) return `paid ${had - t.coins()}, fire ${orbs.fire}`;
+  const had = t.coins(), n = orbs.fire; tap(game, 1); if (had - t.coins() !== 30 * 2 ** n || orbs.fire !== n + 1) return `paid ${had - t.coins()} for fire ${orbs.fire}`;
   again(); orbs.fire = 5; tap(game, game.peek().choices.length); const p = game.peek().player, x = p.x; p.x = x - 150; game.step(2); p.x = x; game.step(2);
   const c = t.coins(); tap(game, 1); return t.coins() === c && orbs.fire === 5 ? '' : 'sold past the highest level';
 });
