@@ -2,6 +2,12 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: Seed testing kit
+- **What:** new `docs/seed-testing-kit.md`, a ready-to-paste prompt and a file list for adding seeded headless play-testing (`random()`, `window.game`, `tools/sim.js`, the verify skill) to another project. No game code changed.
+- **Why:** you want to reuse the seed testing in other projects.
+- **Also:** the verify skill moved to your user-level folder (`C:\Users\pc\.claude\skills\verify\SKILL.md`), rewritten so it fits any game with a `tools/sim.js`. This game's browser-check details moved into `CLAUDE.md` (the "Verify" line). The project copy `.claude/skills/verify/` is deleted.
+- **Skills:** none. Docs and skill files written from `tools/sim.js` and the old verify skill.
+
 ## 2026-12-22: Coins and the "Stage complete" card (slice 3)
 - **What (Volcano only):**
   - Monsters sometimes drop a coin, evolved ones a bigger one, mini-bosses a pile (`COINS` `index.html:193`, `dropCoins` `:1056`). Walk near to collect. Your total is at the top right (`:1567`), with a soft new sound (`sfx/coin.wav`).

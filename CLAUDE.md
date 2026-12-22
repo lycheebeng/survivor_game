@@ -4,6 +4,7 @@ A browser survivors-like in plain HTML + JS (`index.html`). Open it by double-cl
 
 - After each change, explain briefly what changed and why, with `index.html:line` pointers.
 - At the end of each work session, add a short entry at the top of `JOURNAL.md`: what changed (with line pointers), why, and which skills were used and what triggered them. Keep it short enough to take in at a glance.
+- Verify (user-level `verify` skill), this game's details: the sim plays the 4 starters in turn (Emberkit, Drizzlet, Gustling, Sproutle) and a run gives up after 15 game minutes. Browser check: serve on port 8765, open `http://127.0.0.1:8765/index.html`, then run `game.pause(); game.seed(1); game.start('emberkit'); game.skipToWave(5); game.step(120); game.peek().state`. The hook is `window.game` near the end of `index.html`.
 - Design decisions so far are in the latest grilling entry in `JOURNAL.md`. Background terms are in `REFRAME.md`.
 - Sprites: monsters are 32×32 PNGs in `sprites/<species id>.png`, facing the viewer, made by `tools/make_monsters.js`. The trainer is a 32×48 `sprites/trainer.png`. The trainer walks with `sprites/trainer_walk.png` (4 rows: down, right, up, left × 8 frames of 48×48), made by `tools/fix_trainer_sheet.py` from `pixel_chars/trainer/`. A missing file falls back to a coloured circle.
 - Occupations: the trainer is a wizard. `CLASSES` in `index.html` holds what makes each occupation different (walk sheet, weapon and shot drawings, push); a new one starts as a new row. The spellbook is drawn in code (`BOOK`), not a PNG.
