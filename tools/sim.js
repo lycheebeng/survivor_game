@@ -1,5 +1,6 @@
 // Headless play-tester: runs the real game code from index.html with no screen, and a bot that plays
 // with the real controls (arrow keys, Q dash, W/E/R skills, number keys in popups). Not invincible.
+// In the Volcano it dashes out of lava, and runs to the open gate when the stage timer ends.
 // Usage: node tools/sim.js [runs=5] [seed=1]
 // Prints one line per run, then a summary. Exit code 1 if a run crashes, a self-check fails, or runs aren't repeatable.
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -44,14 +45,14 @@ function playRun(env, starter, seed) {
   const P = () => game.peek();
   const held = new Set();
   let lava = false; // set once the map is picked
-  function steer(dx, dy) { // snap a wanted direction to the 8 arrow-key directions, pressing/releasing real keys
+  function steer(dx, dy, sure = false) { // snap a wanted direction to the 8 arrow-key directions, pressing/releasing real keys
     const want = new Set();
-    if (lava && !dx && !dy && game.inLava(P().player.x, P().player.y)) dx = 1; // never stand still in lava
     if (dx || dy) {
       let o = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4;
-      { // like a player who can see the map: turn the least it takes so the next 50px stay dry and clear of walls
+      if (!sure) { // like a player who can see the map: turn the least it takes so the next 50px stay dry and clear of walls
         const { x, y } = P().player;
-        const dry = a => { const px = x + Math.cos(a) * 50, py = y + Math.sin(a) * 50; return !game.solidAt(px, py) && !(lava && game.inLava(px, py)); };
+        const ahead = lava ? [10, 20, 30, 40, 50] : [50]; // the whole way, not just the end: lava can be narrower than 50px
+        const dry = a => ahead.every(d => { const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; return !game.solidAt(px, py) && !(lava && game.inLava(px, py)); });
         const turn = [0, 1, -1, 2, -2, 3, -3, 4].find(k => dry(o + k * Math.PI / 4));
         if (turn !== undefined) o += turn * Math.PI / 4;
       }
@@ -61,6 +62,33 @@ function playRun(env, starter, seed) {
     }
     for (const k of held) if (!want.has(k)) { key(k, false); held.delete(k); }
     for (const k of want) if (!held.has(k)) { key(k, true); held.add(k); }
+  }
+  function wayOut({ x, y }, canDash) { // the angle to the nearest dry ground; with a dash ready, one that also lands (160px on) dry
+    const dry = (a, d) => { const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; return !game.inLava(px, py) && !game.solidAt(px, py); };
+    const angles = [0, 1, 2, 3, 4, 5, 6, 7].map(k => k * Math.PI / 4), landing = angles.filter(a => dry(a, 160));
+    for (let d = 16; d < 400; d += 16) for (const a of canDash && landing.length ? landing : angles) if (dry(a, d)) return a;
+    return 0;
+  }
+  // When a gate opens, a player follows the arrow round the lava. The bot does it by numbering the tiles by steps to the gate.
+  let gate = null, steps = null; const T = 32;
+  const walkable = (c, r) => !game.solidAt((c + 0.5) * T, (r + 0.5) * T) && !game.inLava((c + 0.5) * T, (r + 0.5) * T);
+  function mapRoute(exit) {
+    gate = exit; steps = new Map(); const q = [];
+    const A = game.arenaSize(), add = (c, r, d) => { const k = c + ',' + r; if (c >= 0 && r >= 0 && c * T < A.w && r * T < A.h && !steps.has(k) && walkable(c, r)) { steps.set(k, d); q.push([c, r, d]); } };
+    for (let x = exit.x - exit.w / 2 + 16; x < exit.x + exit.w / 2; x += T) for (let y = exit.y - exit.h / 2 + 16; y < exit.y + exit.h / 2; y += T) add(Math.floor(x / T) + exit.inX, Math.floor(y / T) + exit.inY, 0);
+    for (let i = 0; i < q.length; i++) { const [c, r, d] = q[i]; add(c + 1, r, d + 1); add(c - 1, r, d + 1); add(c, r + 1, d + 1); add(c, r - 1, d + 1); }
+  }
+  function runToGate(player, enemies) { // step to the neighbour tile nearest the gate, stepping round monsters in the way
+    const c = Math.floor(player.x / T), r = Math.floor(player.y / T);
+    if (steps.get(c + ',' + r) === 0) return steer(-gate.inX, -gate.inY, true); // in front of it: straight through
+    let best = null, low = Infinity;
+    for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) {
+      const n = steps.get((c + dc) + ',' + (r + dr)), x = (c + dc + 0.5) * T, y = (r + dr + 0.5) * T;
+      if (n === undefined || !dc && !dr || dc && dr && !(walkable(c + dc, r) && walkable(c, r + dr))) continue; // no cutting corners
+      let cost = n; for (const e of enemies) if (Math.hypot(e.x - x, e.y - y) < e.r + 24) cost += 1.5;
+      if (cost < low) { low = cost; best = [x - player.x, y - player.y]; }
+    }
+    if (best) steer(best[0], best[1], true); else steer(gate.x - player.x, gate.y - player.y);
   }
   const tap = k => { key(k, true); key(k, false); };
 
@@ -77,6 +105,12 @@ function playRun(env, starter, seed) {
     if (s.state === 'LEVEL_UP') { tap(String(1 + Math.floor(R() * s.choices.length))); use.levelUps++; continue; } // level-ups and wave rewards
     if (i % 600 === 0) spin = -spin;
     const { player, team, enemies, pickups, boss, stats } = s;
+    if (lava && game.inLava(player.x, player.y)) { // touching lava: always dash out, or walk out while the dash recharges
+      const canDash = player.dashCd <= 0, a = wayOut(player, canDash);
+      steer(Math.cos(a), Math.sin(a), true); game.step(1); // turn first: the dash goes the way you last moved
+      if (canDash && ['PLAYING', 'WAVE_BREAK'].includes(P().state)) { tap('q'); use.Q++; }
+      continue;
+    }
     let ax = 0, ay = 0, near = 0, closest = Infinity;
     const keep = Math.min(...team.map(m => game.SPECIES[m.id].range)) * stats.range * 0.6; // stay inside the team's reach
     for (const e of enemies) {
@@ -85,7 +119,8 @@ function playRun(env, starter, seed) {
       if (d < keep) { near++; const w = 1 / Math.max(20, d) ** 2; ax += dx * w; ay += dy * w; }
     }
     // run from the crowd while circling, grab gems when calm, otherwise go find fights
-    if (near) {
+    if (s.exit) { if (gate !== s.exit) mapRoute(s.exit); runToGate(player, enemies); }
+    else if (near) {
       let fx = ax - ay * spin * 0.6, fy = ay + ax * spin * 0.6;
       const A = game.arenaSize();
       if (A) { // in a walled arena, a player can see the walls: lean back toward the middle instead of running into a corner

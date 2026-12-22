@@ -24,7 +24,7 @@
   <h1>Creature Survivors</h1>
   <p class="hint">Move with the arrow keys. Q dashes. You are a wizard: your book casts at the nearest enemy on its own. Each element you carry (up to 3) gives a skill<br>
     on W, E and R, aimed at the nearest enemy (press M to aim with the mouse instead, N to mute, K to turn off shake and flashes).<br>Enemies glow red before they leap at you: step aside or dash. After each wave, pick a new element and its skill:<br>
-    the next skill of that element, or a pair skill with an element you already have. Survive 4 waves, then beat the boss.</p>
+    the next skill of that element, or a pair skill with an element you already have. Survive 4 waves, then beat the boss. In the Volcano: 3 stages of 2 minutes, and when the timer hits 0:00, run to the open gate.</p>
   <p id="record" class="hint"></p>
   <h2>Pick your element</h2>
   <div id="starters" class="cards"></div>
@@ -177,6 +177,17 @@ const BREAK_LENGTH = 5;     // seconds between waves
 const EVOLVED_CHANCE = [0, 0, 0, 0.15, 0.3, 0.3]; // by wave number
 const HOME_CHANCE = 0.6;    // share of spawns that are the map's own element
 
+// ---------- Stages: a map with an arena is played as timed stages instead of waves ----------
+// `wave` counts them (1, 2, 3, then 4 = the boss). At 0:00 a gate opens and you must run to it; see openExit().
+const STAGES = 3, STAGE_LENGTH = 120;        // seconds per stage
+const STAGE_EVOLVED = [0, 0, 0.12, 0.25, 0.3]; // chance of an evolved monster, by stage
+const STAGE_HP = [0, 1, 1, 1.6, 1.6];          // monster HP times this, by stage: your damage cards multiply each other, so later stages must push back
+const MINI_AT = [[], [60], [60], [45, 80], []];  // when mini-bosses arrive (seconds into each stage)
+const MINI = { hp: 6, r: 1.8, dmg: 1.5, speed: 60, xp: 10 }; // hp, size and damage are times a normal evolved monster's
+const SWARM = { every: 0.15, speed: 1.6 };   // while a gate is open: seconds between spawns, and how much faster they chase
+const lastWave = () => arena ? STAGES + 1 : WAVES; // the one with the boss
+const waveLength = () => arena ? STAGE_LENGTH : WAVE_LENGTH;
+
 // ---------- Maps: one per element. Your element's opposite map (neutral to you) is always open. ----------
 const MAPS = {
   volcano:  { name: 'Volcano',  type: 'fire',  ground: '#2a1714', grid: '#3d211c', pool: 'lava' },
@@ -223,13 +234,32 @@ const inPool = (x, y) => poolsNear(x - 100, y - 100, x + 100, y + 100).some(p =>
 // Arenas: closed maps drawn as text grids in maps/<map id>.js (one character = one tile). A map with an arena uses it
 // instead of the endless pools. Size in pixels and tile counts are worked out here once.
 const ARENAS = window.ARENAS || {};
-for (const A of Object.values(ARENAS)) { A.rows = A.grid.length; A.cols = A.grid[0].length; A.w = A.cols * A.tile; A.h = A.rows * A.tile; }
+function findGates(A) { // each run of G tiles: its middle, its size, and which way is into the arena
+  const T = A.tile, gates = [], G = (c, r) => A.grid[r]?.[c] === 'G';
+  for (let r = 0; r < A.rows; r++) for (let c = 0; c < A.cols; c++) {
+    if (!G(c, r) || G(c - 1, r) || G(c, r - 1)) continue; // only the first tile of a run
+    let w = 1, h = 1; while (G(c + w, r)) w++; while (G(c, r + h)) h++;
+    gates.push({ x: (c + w / 2) * T, y: (r + h / 2) * T, w: w * T, h: h * T,
+                 inX: c === 0 ? 1 : c === A.cols - 1 ? -1 : 0, inY: r === 0 ? 1 : r === A.rows - 1 ? -1 : 0 });
+  }
+  return gates;
+}
+function findSpawns(A) { // where monsters come from: on a vent (V), or on the floor just inside a wall crack (X)
+  const out = [];
+  A.grid.forEach((row, r) => [...row].forEach((ch, c) => {
+    if (ch !== 'V' && ch !== 'X') return;
+    if (ch === 'X') { c += c === 0 ? 1 : c === A.cols - 1 ? -1 : 0; r += r === 0 ? 1 : r === A.rows - 1 ? -1 : 0; }
+    out.push({ x: (c + 0.5) * A.tile, y: (r + 0.5) * A.tile });
+  }));
+  return out;
+}
+for (const A of Object.values(ARENAS)) { A.rows = A.grid.length; A.cols = A.grid[0].length; A.w = A.cols * A.tile; A.h = A.rows * A.tile; A.gates = findGates(A); A.spawns = findSpawns(A); }
 function tileAt(A, x, y) { // the tile character under a point; outside the arena counts as wall
   const c = Math.floor(x / A.tile), r = Math.floor(y / A.tile);
   return r >= 0 && r < A.rows && c >= 0 && c < A.cols ? A.grid[r][c] : '#';
 }
 const arenaStart = A => ({ x: (A.start[0] + 0.5) * A.tile, y: (A.start[1] + 0.5) * A.tile }); // middle of the start tile
-const SOLID = '#GCR'; // walls, gates, the crater and rock spires block walking (shots fly over everything)
+const SOLID = '#GXCR'; // walls, gates, wall cracks, the crater and rock spires block walking (shots fly over everything)
 const solidAt = (A, x, y) => SOLID.includes(tileAt(A, x, y));
 let arena = null; // the arena of the map being played, or null on the endless maps
 function cameraFor(A, p, W, H) { // the world point at the middle of the screen: follows p, but stops at the arena's walls
@@ -240,26 +270,11 @@ function cameraFor(A, p, W, H) { // the world point at the middle of the screen:
 let cam = { x: 0, y: 0 }; // what draw() used this frame
 const view = () => cameraFor(arena, player, viewW(), viewH()); // the middle of the screen, worked out fresh
 const inLava = (x, y, A = arena) => A ? tileAt(A, x, y) === '~' : MAPS[map]?.pool === 'lava' && inPool(x, y);
-function arenaSpawnPoint(A, c, W, H) { // a spot just off-screen (c = middle of the screen), inside the arena, not in a wall
-  const hw = W / 2 + 60, hh = H / 2 + 60; // a box 60px bigger than the screen on every side
-  for (let i = 0; i < 20; i++) { // try a random spot on that box's outline first: enemies walk in from just past the screen's edge
-    let k = rand(0, 4 * (hw + hh)), x, y; // walk k pixels round the outline: top, right, bottom, left
-    if (k < 2 * hw) { x = c.x - hw + k; y = c.y - hh; }
-    else if ((k -= 2 * hw) < 2 * hh) { x = c.x + hw; y = c.y - hh + k; }
-    else if ((k -= 2 * hh) < 2 * hw) { x = c.x + hw - k; y = c.y + hh; }
-    else { k -= 2 * hw; x = c.x - hw; y = c.y + hh - k; }
-    if (!solidAt(A, x, y)) return { x, y };
-  }
-  // the outline ran into walls (camera stopped near a wall): pick the open off-screen tile nearest the screen's edge
-  let best = null, bestD = Infinity;
-  for (let r = 1; r < A.rows - 1; r++) for (let col = 1; col < A.cols - 1; col++) {
-    const x = (col + 0.5) * A.tile, y = (r + 0.5) * A.tile;
-    if (solidAt(A, x, y)) continue;
-    const past = Math.max(Math.abs(x - c.x) - W / 2, Math.abs(y - c.y) - H / 2); // how far beyond the screen edge
-    const d = past > A.tile ? past + rand(0, 3 * A.tile) : 1e6 - Math.hypot(x - c.x, y - c.y); // on screen: only if nothing else, then farthest
-    if (d < bestD) { bestD = d; best = { x, y }; }
-  }
-  return best;
+function arenaSpawnPoint(A, c, W, H, r) { // one of the 3 vents or cracks nearest to the screen that a body of radius r can use unseen (c = middle of the screen)
+  const past = p => Math.max(Math.abs(p.x - c.x) - W / 2, Math.abs(p.y - c.y) - H / 2) - r * 1.7 - 12; // how far beyond the edge; sprites are 1.7x as big as the body
+  const near = A.spawns.map(p => [past(p), p]).sort((a, b) => a[0] - b[0]), hidden = near.filter(n => n[0] > 0);
+  const { x, y } = hidden.length ? pick(hidden.slice(0, 3))[1] : near.at(-1)[1];
+  return { x: x + rand(-6, 6), y: y + rand(-6, 6) }; // a little spread, so two never stand on exactly the same spot
 }
 function pushOutOfSolid(A, o) { // slide a circle (x, y, r) out of any wall or landmark it overlaps
   const T = A.tile;
@@ -370,7 +385,7 @@ const A = ARENAS.volcano; // the Volcano arena: 50x34 tiles, walled, 4 four-tile
 if (!A) console.assert(false, 'maps/volcano.js did not load: the Volcano uses the old endless map'); else {
   const edge = (c, r) => c === 0 || r === 0 || c === A.cols - 1 || r === A.rows - 1;
   console.assert(A && A.rows === 34 && A.cols === 50 && A.grid.every(row => row.length === 50), 'volcano arena is 50x34 tiles');
-  console.assert(A.grid.every((row, r) => [...row].every((ch, c) => !edge(c, r) || ch === '#' || ch === 'G')), 'volcano arena is walled all round');
+  console.assert(A.grid.every((row, r) => [...row].every((ch, c) => !edge(c, r) || '#GX'.includes(ch))), 'volcano arena is walled all round');
   console.assert(A.grid.join('').split('G').length - 1 === 16 && A.grid[0].includes('GGGG') && A.grid[33].includes('GGGG')
     && A.grid.filter(row => row[0] === 'G').length === 4 && A.grid.filter(row => row[49] === 'G').length === 4, 'volcano arena has 4 gates, one per side');
   console.assert(tileAt(A, arenaStart(A).x, arenaStart(A).y) === '.', 'volcano arena starts on dry floor');
@@ -489,6 +504,7 @@ let state = 'TITLE', resumeState = 'PLAYING';
 let effects = [];
 let player, team, enemies, shots, pickups, texts, stats, time, spawnTimer, currentChoices;
 let wave, waveTime, breakLeft, boss, banner, map, starter;
+let exit = null, lastExit = null; // the open gate you must run to (null = all closed), and the one before it
 let zones = [], timers = [], pickerQueue = [];
 let parts = [], marks = [], quake = { amp: 0, at: -1e9 }; // effect particles, scorch marks and screen shake (looks only)
 let freezeUntil = 0; // the game holds still until this real time (ms)
@@ -509,7 +525,7 @@ function startRun(starterId, mapId) {
   team = [makeMember(starterId, TIERS[SPECIES[starterId].type][0])];
   enemies = []; shots = []; pickups = []; texts = []; effects = []; zones = []; timers = []; pickerQueue = []; parts = []; marks = []; quake = { amp: 0, at: -1e9 }; freezeUntil = 0;
   stats = { power: 1, haste: 1, range: 1, multishot: 1, pierce: 0 };
-  time = 0; boss = null;
+  time = 0; boss = null; exit = lastExit = null;
   poolSalt = Math.floor(random() * 2 ** 31); // a new pool layout each run
   wind = { next: WIND_EVERY, left: 0, vx: 0, vy: 0 };
   setOverlay(null);
@@ -517,14 +533,14 @@ function startRun(starterId, mapId) {
 }
 
 function startWave(n) {
-  wave = n; waveTime = 0; spawnTimer = 0.5;
+  wave = n; waveTime = 0; spawnTimer = 0.5; exit = null;
   state = 'PLAYING';
   sfx('wavestart');
-  if (n === WAVES) {
+  if (n === lastWave()) {
     boss = spawnEnemy(SPECIES[baseOf(MAPS[map].type)].evolvesTo, true); // the giant of the map's element
-    showBanner(`Wave ${n}: a giant ${SPECIES[boss.id].name} appears!`);
+    showBanner(`${arena ? '' : `Wave ${n}: `}A giant ${SPECIES[boss.id].name} appears!`);
   } else {
-    showBanner(n === 1 ? `${MAPS[map].name}: wave 1` : `Wave ${n}`);
+    showBanner(arena ? `${MAPS[map].name} ${n}/${STAGES}` : n === 1 ? `${MAPS[map].name}: wave 1` : `Wave ${n}`);
   }
 }
 
@@ -533,8 +549,22 @@ function startBreak() {
   breakLeft = BREAK_LENGTH;
   enemies = []; shots = [];
   player.hp = Math.min(player.maxHp, player.hp + player.maxHp * 0.3);
-  showBanner(`Wave ${wave} cleared! +30% HP`);
+  showBanner(`${arena ? 'You escaped' : `Wave ${wave} cleared`}! +30% HP`);
   openReward();
+}
+
+function openExit() { // the stage timer ran out: one random gate opens, never the one you used last
+  exit = lastExit = pick(arena.gates.filter(g => g !== lastExit));
+  spawnTimer = 0;
+  showBanner('ESCAPE! Follow the arrow'); sfx('growl', 0.6); shake(6);
+}
+function touchesExit(o) { // is the circle o against the open gate?
+  return Math.max(Math.abs(o.x - exit.x) - exit.w / 2, 0) ** 2 + Math.max(Math.abs(o.y - exit.y) - exit.h / 2, 0) ** 2 <= (o.r + 2) ** 2;
+}
+function leaveStage() { // through the gate: the swarm is left behind, and the next stage starts in the middle again
+  exit = null; zones = []; timers = []; marks = []; player.dashLeft = 0;
+  Object.assign(player, arenaStart(arena));
+  startBreak();
 }
 
 const xpNeeded = lvl => 5 + lvl * 5;
@@ -626,7 +656,7 @@ function skillOptions(type, others) {
 }
 
 function openReward() {
-  openPicker(`Wave ${wave} cleared! Pick an element`, TYPES.map(t => ({
+  openPicker(`${arena ? `${MAPS[map].name} ${wave}/${STAGES}` : `Wave ${wave}`} cleared! Pick an element`, TYPES.map(t => ({
     name: `<span style="color:${TYPE_COLOR[t]}">${t.toUpperCase()}</span>`, text: `You also fire ${t} shots`,
     apply: () => team.length < MAX_TEAM ? pickSkill(t, team.length) : askReplace(t),
   })));
@@ -755,7 +785,14 @@ function lungeStep(e, dt) { // moves the enemy through chase -> windup -> lunge 
 // ---------- Spawning ----------
 function pickSpawnSpecies() {
   const base = baseOf(random() < HOME_CHANCE ? MAPS[map].type : pick(TYPES));
-  return random() < EVOLVED_CHANCE[wave] ? SPECIES[base].evolvesTo : base;
+  return random() < (arena ? STAGE_EVOLVED : EVOLVED_CHANCE)[wave] ? SPECIES[base].evolvesTo : base;
+}
+
+function spawnMini() { // a stage's mini-boss: big, evolved and tough, with its own health bar
+  const id = pickSpawnSpecies(), e = spawnEnemy(SPECIES[id].evolvesTo || id);
+  e.mini = true; e.hp = e.maxHp = SPECIES[e.id].hp * (1 + time / 90) * MINI.hp;
+  e.r *= MINI.r; e.dmg *= MINI.dmg; e.speed = MINI.speed;
+  showBanner(`A huge ${SPECIES[e.id].name} is coming!`); sfx('growl', 0.5);
 }
 
 function spawnEnemy(id, isBoss = false) {
@@ -763,8 +800,8 @@ function spawnEnemy(id, isBoss = false) {
   const dist = Math.max(viewW(), viewH()) / 2 + 60;
   const s = SPECIES[id];
   let x = player.x + Math.cos(ang) * dist, y = player.y + Math.sin(ang) * dist;
-  if (arena) ({ x, y } = arenaSpawnPoint(arena, view(), viewW(), viewH()));
-  const hp = s.hp * (1 + time / 90) * (isBoss ? BOSS_HP_MULT : wave === 1 ? WAVE1_HP : 1);
+  if (arena) ({ x, y } = arenaSpawnPoint(arena, view(), viewW(), viewH(), s.r * (isBoss ? 3 : MINI.r)));
+  const hp = s.hp * (1 + time / 90) * (isBoss ? BOSS_HP_MULT : (wave === 1 ? WAVE1_HP : 1) * (arena ? STAGE_HP[wave] : 1));
   const e = { id, boss: isBoss, x, y,
               r: s.r * (isBoss ? 3 : 1), hp, maxHp: hp,
               speed: isBoss ? 45 : (rand(55, 85) + time / 10) * (wave === 1 ? WAVE1_SPEED : 1),
@@ -782,9 +819,10 @@ function update(dt) {
   if (state === 'WAVE_BREAK') {
     breakLeft -= dt;
     if (breakLeft <= 0) startWave(wave + 1);
-  } else if (wave < WAVES) {
-    waveTime += dt;
-    if (waveTime >= WAVE_LENGTH) startBreak();
+  } else if (wave < lastWave() && !exit) {
+    const before = waveTime; waveTime += dt;
+    if (arena && MINI_AT[wave].some(t => before < t && waveTime >= t)) spawnMini();
+    if (waveTime >= waveLength()) arena ? openExit() : startBreak();
   }
 
   // Player movement: arrow keys, or the dash. Skills aim the way you last moved.
@@ -821,6 +859,7 @@ function update(dt) {
   if (wind.left > 0) { player.x += wind.vx * dt; player.y += wind.vy * dt; }
   if (MAPS[map].pool === 'rock') pushOutOfRocks(player);
   if (arena) pushOutOfSolid(arena, player);
+  if (exit && touchesExit(player)) leaveStage();
   player.hurtCd -= dt; player.dashCd -= dt; player.armorLeft -= dt; player.lavaCd -= dt;
 
   // Lava burns you while you stand in it; dashing over it is safe. Enemies don't mind it.
@@ -851,7 +890,9 @@ function update(dt) {
     spawnTimer -= dt;
     if (spawnTimer <= 0 && enemies.length < 300) {
       spawnEnemy(pickSpawnSpecies());
-      spawnTimer = wave === WAVES ? BOSS_WAVE_SPAWN : Math.max(0.15, 1.0 - wave * 0.12 - waveTime / 200);    }
+      spawnTimer = exit ? SWARM.every : wave === lastWave() ? BOSS_WAVE_SPAWN
+        : Math.max(0.15, 1.0 - wave * 0.12 - waveTime / (arena ? 320 : 200)); // a stage is longer than a wave, so it builds up more slowly
+    }
   }
 
   // The trainer attacks on his own: each team member is an element he casts from his book at the nearest enemy in its range
@@ -913,6 +954,7 @@ function update(dt) {
     const slow = time < e.slowUntil ? e.slowBy : 1; // water slow: it walks, winds up and lunges in slow motion
     let { speed, ang: a } = lungeStep(e, dt * slow);
     speed *= slow;
+    if (exit && e.mode === 'chase') speed *= SWARM.speed;
     if (MAPS[map].pool === 'shallow' && SPECIES[e.id].type === 'water' && inPool(e.x, e.y)) speed *= SHALLOW_WATER_BOOST;
     e.x += (Math.cos(a) * speed + e.kx) * dt;
     e.y += (Math.sin(a) * speed + e.ky) * dt;
@@ -977,9 +1019,9 @@ function deathLook(e, p) { // the body is thrown back and breaks up, and leaves 
 }
 
 function dropLoot(e, killer) {
-  if (e.boss) return;
+  if (e.boss || exit && !e.mini) return; // once the gate is open the swarm gives nothing, so staying behind is no way to farm levels
   const evolved = !SPECIES[e.id].evolvesTo;
-  pickups.push({ x: e.x, y: e.y, r: 5, v: evolved ? 3 : 1 });
+  pickups.push({ x: e.x, y: e.y, r: 5, v: e.mini ? MINI.xp : evolved ? 3 : 1 });
   if (killer && ++killer.kills % 15 === 0 && team.includes(killer)) levelUpMember(killer); // skills (no killer) don't train anyone
 }
 
@@ -1003,7 +1045,7 @@ function draw() {
   for (const e of enemies) e.icy = time < e.slowUntil && e.slowBy <= 0.15;
   const deep = typeof fx3d !== 'undefined' && fx3d.collect({ time, shots, zones, effects, enemies, calm: !strongFx }, lens); // false = no 3D: use the flat sprites
 
-  if (arena) drawArenaFloor(VW, VH);
+  if (arena) { drawArenaFloor(VW, VH); if (exit) drawExit(); }
   else { // Background grid so movement is visible
     ctx.strokeStyle = MAPS[map].grid; ctx.lineWidth = 1;
     const g = 64, x0 = Math.floor((player.x - VW / 2) / g) * g, y0 = Math.floor((player.y - VH / 2) / g) * g;
@@ -1189,7 +1231,7 @@ function arenaArt(A) {
   const T = A.tile, g = A.grid, at = (c, r) => g[r]?.[c] ?? '#';
   // Lava outline: tiles with their outer corners rounded off, grown by `grow` pixels
   const outline = grow => {
-    const path = new Path2D(), wet = (c, r) => '~=#G'.includes(at(c, r));
+    const path = new Path2D(), wet = (c, r) => '~=#GX'.includes(at(c, r));
     for (let r = 0; r < A.rows; r++) for (let c = 0; c < A.cols; c++) if (at(c, r) === '~') {
       const u = wet(c, r - 1), d = wet(c, r + 1), l = wet(c - 1, r), ri = wet(c + 1, r), R = 15;
       path.roundRect(c * T - grow, r * T - grow, T + grow * 2, T + grow * 2, [!u && !l ? R : 0, !u && !ri ? R : 0, !d && !ri ? R : 0, !d && !l ? R : 0]);
@@ -1217,7 +1259,7 @@ function arenaArt(A) {
   for (let r = 0; r < A.rows; r++) for (let c = 0; c < A.cols; c++) for (const [x, y] of lava) heat[r * A.cols + c] = Math.max(heat[r * A.cols + c], 1 - Math.hypot((c + 0.5) * T - x, (r + 0.5) * T - y) / 110);
   for (let y = 0; y < small.height; y++) for (let x = 0; x < small.width; x++) {
     const wx = x * S, wy = y * S, c = Math.floor(wx / T), r = Math.floor(wy / T), edge = plateEdge(wx / 58, wy / 46), n = smoothNoise(wx / 130, wy / 130), fine = tileHash(x, y);
-    const wall = '#G'.includes(at(c, r));
+    const wall = '#GX'.includes(at(c, r));
     let l = wall ? 14 + 10 * smoothNoise(wx / 14, wy / 14) : 36 + 20 * n + 8 * fine + (edge < 0.16 ? 9 : 0); // plates have a lighter lip...
     let hot = wall ? 0 : Math.max(0, heat[r * A.cols + c]);
     if (!wall && edge < 0.07) { l = 17; hot *= 2.2; } // ...and dark cracks, which glow near lava
@@ -1235,14 +1277,23 @@ function arenaArt(A) {
       o.fillStyle = '#8c776c';
       if (at(c - 1, r) !== '=') o.fillRect(x, y, 5, T);
       if (at(c + 1, r) !== '=') o.fillRect(x + T - 5, y, 5, T);
-    } else if (ch === '#' || ch === 'G') { // wall: a jagged ledge along its inner edge; gate: iron bars over a red glow
+    } else if (ch === 'V') { // vent: a dark hole with a hot rim, where monsters climb out
+      const hole = (rx, ry, color) => { o.fillStyle = color; o.beginPath(); o.ellipse(x + 16, y + 17, rx, ry, 0, 0, 7); o.fill(); };
+      hole(27, 19, '#1a0d0d'); hole(23, 15, '#8a2a0c'); hole(19, 12, '#050203');
+    } else if ('#GX'.includes(ch)) { // wall: a jagged ledge along its inner edge; gate: iron bars over a red glow; crack: a dark split with a hot edge
       o.fillStyle = '#4b3532';
-      const dirs = [[0, 1], [0, -1], [1, 0], [-1, 0]].filter(([dc, dr]) => g[r + dr]?.[c + dc] && !'#G'.includes(at(c + dc, r + dr)));
+      const dirs = [[0, 1], [0, -1], [1, 0], [-1, 0]].filter(([dc, dr]) => g[r + dr]?.[c + dc] && !'#GX'.includes(at(c + dc, r + dr)));
       for (const [dc, dr] of dirs) for (let k = 0; k < 4; k++) {
         const j = 5 + tileHash(c * 4 + k, r * 4 + k) * 9;
         if (dr) o.fillRect(x + k * 8, dr > 0 ? y + T - j : y, 8, j); else o.fillRect(dc > 0 ? x + T - j : x, y + k * 8, j, 8);
       }
       if (ch === 'G') { o.fillStyle = '#4a0f08'; o.fillRect(x, y, T, T); o.fillStyle = '#16100f'; for (let k = 0; k < 4; k++) { if (r === 0 || r === A.rows - 1) o.fillRect(x + 1 + k * 8, y, 5, T); else o.fillRect(x, y + 1 + k * 8, T, 5); } }
+      if (ch === 'X') for (const [half, color] of [[15, '#8a2a0c'], [11, '#050203']]) { // widest at the floor, narrowing into the wall
+        o.fillStyle = color; o.beginPath();
+        if (r === 0 || r === A.rows - 1) { const foot = r ? y : y + T, tip = r ? y + 26 : y + 6; o.moveTo(x + 16 - half, foot); o.lineTo(x + 12, (foot + tip) / 2); o.lineTo(x + 19, tip); o.lineTo(x + 22, (foot + tip) / 2); o.lineTo(x + 16 + half, foot); }
+        else { const foot = c ? x : x + T, tip = c ? x + 26 : x + 6; o.moveTo(foot, y + 16 - half); o.lineTo((foot + tip) / 2, y + 12); o.lineTo(tip, y + 19); o.lineTo((foot + tip) / 2, y + 22); o.lineTo(foot, y + 16 + half); }
+        o.fill();
+      }
     }
   }
   return A.art = { pic, over, flow, crater, texture: lavaTexture() };
@@ -1253,6 +1304,25 @@ function drawArenaFloor(VW, VH) {
   ctx.drawImage(art.pic, x, y, w, h, x, y, w, h);
   flowLava(art, art.flow);
   ctx.drawImage(art.over, x, y, w, h, x, y, w, h);
+}
+function drawExit() { // the open gate: the bars are gone and cold daylight pours in, the one blue thing in the Volcano
+  const beat = 0.8 + 0.2 * Math.sin(time * 6), x = exit.x - exit.w / 2, y = exit.y - exit.h / 2;
+  ctx.fillStyle = '#e8fbff'; ctx.fillRect(x, y, exit.w, exit.h);
+  const reach = 90, gx = exit.x + exit.inX * reach, gy = exit.y + exit.inY * reach, light = ctx.createLinearGradient(exit.x, exit.y, gx, gy);
+  light.addColorStop(0, `rgba(150,225,255,${0.75 * beat})`); light.addColorStop(1, 'rgba(150,225,255,0)');
+  ctx.fillStyle = light;
+  if (exit.inX) ctx.fillRect(Math.min(exit.x, gx), y, reach, exit.h); else ctx.fillRect(x, Math.min(exit.y, gy), exit.w, reach);
+  glowAt(exit.x + exit.inX * 30, exit.y + exit.inY * 30, 170, '#9fe4ff', 0.9 * beat);
+}
+function drawArrow(W, H) { // circles you and points at the open gate, until you are close enough to see it
+  const dx = exit.x - player.x, dy = exit.y - player.y;
+  if (Math.hypot(dx, dy) < 130) return;
+  ctx.save();
+  ctx.translate(W / 2 + (player.x - cam.x) * zoom, H / 2 + (player.y - cam.y) * zoom); ctx.rotate(Math.atan2(dy, dx));
+  ctx.scale(zoom, zoom); ctx.translate(92 + 5 * Math.sin(time * 8), 0);
+  ctx.beginPath(); ctx.moveTo(26, 0); ctx.lineTo(-4, -18); ctx.lineTo(3, -6); ctx.lineTo(-18, -6); ctx.lineTo(-18, 6); ctx.lineTo(3, 6); ctx.lineTo(-4, 18); ctx.closePath();
+  ctx.lineJoin = 'round'; ctx.strokeStyle = '#06222e'; ctx.lineWidth = 5; ctx.stroke(); ctx.fillStyle = '#9fe4ff'; ctx.fill();
+  ctx.restore();
 }
 function flowLava(art, path) { // two copies of the lava picture sliding over each other look like slow molten rock
   art.texture.setTransform(new DOMMatrix().translate(time * 9, time * 5)); ctx.fillStyle = art.texture; ctx.fill(path);
@@ -1380,7 +1450,11 @@ function drawEnemy(e) {
     ctx.restore();
   }
   if (e.icy && !(typeof fx3d !== 'undefined' && fx3d.on)) drawFx('frozen', time / 0.2, e.x, e.y, e.r * 2.4 + 6); // Ice Shot: almost frozen
-  if (!e.boss && e.hp < e.maxHp) { // a health bar only once it is hurt
+  if (e.mini) { // a mini-boss always shows its health, on a wider bar above its head
+    const w = 84, y = foot - size - 12;
+    ctx.fillStyle = '#1a0505'; ctx.fillRect(e.x - w / 2 - 2, y - 2, w + 4, 10);
+    ctx.fillStyle = '#ffb02e'; ctx.fillRect(e.x - w / 2, y, w * Math.max(0, e.hp / e.maxHp), 6);
+  } else if (!e.boss && e.hp < e.maxHp) { // a health bar only once it is hurt
     ctx.fillStyle = '#1a0505'; ctx.fillRect(e.x - e.r - 1, foot + 4, e.r * 2 + 2, 4);
     ctx.fillStyle = '#e33'; ctx.fillRect(e.x - e.r, foot + 5, e.r * 2 * Math.max(0, e.hp / e.maxHp), 2);
   }
@@ -1412,7 +1486,8 @@ function drawHud(W, H) {
   bar(16, 16, 220, 14, player.hp / player.maxHp, '#e33', `HP ${Math.max(0, Math.ceil(player.hp))}/${player.maxHp}`);
   bar(16, 36, 220, 10, player.xp / xpNeeded(player.level), '#7ef', '');
   ctx.textAlign = 'left'; ctx.font = '14px system-ui'; ctx.fillStyle = '#eee';
-  const waveInfo = wave < WAVES ? `Wave ${wave}/${WAVES - 1}  ${fmtTime(Math.max(0, WAVE_LENGTH - waveTime))} left` : 'BOSS WAVE';
+  const waveInfo = arena ? (wave < lastWave() ? `${MAPS[map].name} ${wave}/${STAGES}` : `${MAPS[map].name} BOSS`)
+    : wave < WAVES ? `Wave ${wave}/${WAVES - 1}  ${fmtTime(Math.max(0, WAVE_LENGTH - waveTime))} left` : 'BOSS WAVE';
   ctx.fillText(`Lv ${player.level}   ${waveInfo}   Team ${team.length}/${MAX_TEAM}   Aim: ${mouseAim ? 'mouse' : 'auto'} (M)   Sound: ${muted ? 'off' : 'on'} (N)   Shake: ${strongFx ? 'on' : 'off'} (K)`, 16, 66);
   team.forEach((m, i) => {
     const s = SPECIES[m.id];
@@ -1438,6 +1513,14 @@ function drawHud(W, H) {
   });
   if (player.armorLeft > 0) { ctx.fillStyle = '#f93'; ctx.font = 'bold 14px system-ui'; ctx.fillText(`Magma Armor ${Math.ceil(player.armorLeft)}s`, W / 2, H - 84); }
 
+  if (arena && wave < lastWave() && state !== 'WAVE_BREAK') { // the stage timer: big, top centre
+    if (exit) drawArrow(W, H);
+    ctx.textAlign = 'center'; ctx.font = 'bold 34px system-ui'; ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,.7)';
+    const left = STAGE_LENGTH - waveTime, text = exit ? 'ESCAPE!' : fmtTime(Math.max(0, Math.ceil(left)));
+    ctx.fillStyle = exit ? '#9fe4ff' : left <= 10 ? '#ff6a4a' : '#fff'; // the last 10 seconds turn red
+    ctx.strokeText(text, W / 2, 44); ctx.fillText(text, W / 2, 44);
+  }
+
   if (boss && boss.hp > 0) {
     ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = 'bold 14px system-ui';
     ctx.fillText(`Giant ${SPECIES[boss.id].name} (${SPECIES[boss.id].type})`, W / 2, 22);
@@ -1451,7 +1534,7 @@ function drawHud(W, H) {
   }
   if (state === 'WAVE_BREAK') {
     ctx.font = 'bold 20px system-ui';
-    ctx.fillText(`Next wave in ${Math.ceil(breakLeft)}…`, W / 2, H * 0.3 + 40);
+    ctx.fillText(`Next ${arena ? 'stage' : 'wave'} in ${Math.ceil(breakLeft)}…`, W / 2, H * 0.3 + 40);
   }
 }
 
@@ -1528,7 +1611,7 @@ function endRun(won) {
   document.getElementById('summary').textContent =
     (won ? `You beat the giant ${SPECIES[boss.id].name} on the ${MAPS[map].name} in ${fmtTime(time)} at level ${player.level}.` +
            (opened ? ` New map unlocked: ${MAPS[opened].name}!` : '')
-         : `You fell on the ${MAPS[map].name} in wave ${wave} after ${fmtTime(time)}, at level ${player.level}.`);
+         : `You fell on the ${MAPS[map].name} in ${arena ? 'stage' : 'wave'} ${wave} after ${fmtTime(time)}, at level ${player.level}.`);
   setOverlay('gameover');
   document.getElementById('again').focus();
 }
@@ -1555,11 +1638,11 @@ window.game = {
     return state;
   },
   skipToWave(n) { // jump ahead, with the clock moved on so enemies are as tough as they would be by then
-    enemies = []; shots = []; time = (n - 1) * (WAVE_LENGTH + BREAK_LENGTH);
+    enemies = []; shots = []; time = (n - 1) * (waveLength() + BREAK_LENGTH);
     startWave(n);
   },
   // Live objects, for reading: change them only to set up a test on purpose.
-  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, pickups, boss, stats, progress,
+  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, pickups, boss, exit, stats, progress,
                  choices: state === 'LEVEL_UP' ? currentChoices.map(u => u.name) : null }),
   isOpen, inPool, inLava: (x, y) => inLava(x, y), solidAt: (x, y) => !!arena && solidAt(arena, x, y), arenaSize: () => arena && { w: arena.w, h: arena.h }, SPECIES, SKILLS, MAPS, BASE_FORMS, MAX_TEAM,
 };

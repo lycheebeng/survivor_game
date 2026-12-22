@@ -2,6 +2,28 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: Strong orbs no longer make the Volcano too easy
+- **What:**
+  - Stage 3 and the boss stage have monsters with 1.6 times the HP (`STAGE_HP` `index.html:184`, used at `:804`).
+  - Once the gate is open, killed monsters give no gems and no orb levels, except a mini-boss (`dropLoot` `:1022`).
+- **Why:** the owner found it too easy with high-level orbs. Orbs gain a level every 15 kills with no limit (about level 20 in stage 2, 30+ in stage 3), and staying behind after the gate opened gave far more kills: trainer level 17 instead of 11 by the end of stage 2.
+- **Checked:** arena tests 19/19 (2 new), combat tests 10/10, `node tools/sim.js 5 1` 3/5 won (Volcano 2 of 4), other maps play exactly as before, no browser errors.
+- **Balance:** the bot, picking cards at random, wins 22 of 48 Volcano runs (26 before). A bot that always takes attack cards won only 2 of 24 (8 before): it never takes health.
+- **Still open:** stage 2 HP is unchanged. If it is still too easy for a real player, raise the third number in `STAGE_HP`.
+- **Skills:** test-driven-development (the two new rules), verify and claude-in-chrome (after the change).
+
+## 2026-12-22: Volcano stages and escape (slice 2)
+- **What:**
+  - The Volcano is 3 stages of 2:00 with a big timer, then the boss (`STAGES` `index.html:182`). The other maps keep their waves.
+  - Monsters come only from floor vents and wall cracks, off-screen (`arenaSpawnPoint` `:273`; `V` and `X` in `maps/volcano.js`).
+  - Mini-bosses with their own health bar: one in stages 1 and 2, two in stage 3 (`spawnMini` `:791`).
+  - At 0:00 "ESCAPE!": one of 4 gates opens (`openExit` `:556`), an arrow points to it (`drawArrow` `:1317`), and a fast swarm chases (`SWARM` `:187`).
+  - The test bot runs to the open gate (`mapRoute` `tools/sim.js:75`), always dashes when it touches lava (`:108`), and checks its whole path for lava, not just the end (`:54`).
+- **Why:** slice 2 of the arena design: a run with a clear beat instead of endless waves.
+- **Checked:** arena tests 17/17, combat tests 10/10, `node tools/sim.js 5 1` 4/5 won (Volcano 1 of 2), other maps play exactly as before, no browser errors.
+- **Balance:** the bot wins 26 of 48 Volcano runs, near the goal of half. Before it learned to handle lava it won 13 of 48; dashing alone gave 10 of 48, because it walked straight back in. Still open: how it feels to a real player.
+- **Skills:** writing-plans (starting the slice), test-driven-development (the rules), verify (after the change), claude-in-chrome (browser check).
+
 ## 2026-12-22: The 3D effects saved as a skill
 - **What:** a personal skill, `stylized-3d-vfx`, in `C:/Users/<you>/.claude/skills/`. It holds the recipe, the mistakes to avoid, a copy of `fx3d.js`, and `demo.html` (double-click to see every effect).
 - **Why:** to reuse this look in future games. It is a copy, so later changes to this game's `fx3d.js` don't reach it by themselves.
