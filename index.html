@@ -13,6 +13,10 @@
   .cards button:hover, .cards button:focus { border-color: #fc3; outline: none; }
   .cards button:disabled { opacity: .4; cursor: default; border-color: #555; }
   .cards b { display: block; margin-bottom: 6px; }
+  #pickInfo { width: 300px; font-size: 18px; }
+  #pickInfo:empty { display: none; }
+  #pickInfo div { display: flex; justify-content: space-between; padding: 6px 0; font-variant-numeric: tabular-nums; }
+  #pickInfo .total { margin-top: 4px; border-top: 1px solid #666; font-weight: bold; color: #fc3; }
   h1, h2 { margin: 0; }
   .hint { color: #aaa; font-size: 14px; }
 </style>
@@ -24,7 +28,7 @@
   <h1>Creature Survivors</h1>
   <p class="hint">Move with the arrow keys. Q dashes. You are a wizard: your book casts at the nearest enemy on its own. Each element you carry (up to 3) gives a skill<br>
     on W, E and R, aimed at the nearest enemy (press M to aim with the mouse instead, N to mute, K to turn off shake and flashes).<br>Enemies glow red before they leap at you: step aside or dash. After each wave, pick a new element and its skill:<br>
-    the next skill of that element, or a pair skill with an element you already have. Survive 4 waves, then beat the boss. In the Volcano: 3 stages of 2 minutes, and when the timer hits 0:00, run to the open gate.</p>
+    the next skill of that element, or a pair skill with an element you already have. Survive 4 waves, then beat the boss. In the Volcano: 3 stages of 2 minutes, and when the timer hits 0:00, run to the open gate. Pick up coins on the way: any left on the floor are lost.</p>
   <p id="record" class="hint"></p>
   <h2>Pick your element</h2>
   <div id="starters" class="cards"></div>
@@ -38,6 +42,7 @@
 
 <div id="levelup" class="overlay">
   <h2 id="pickTitle"></h2>
+  <div id="pickInfo"></div>
   <div id="choices" class="cards"></div>
 </div>
 
@@ -185,6 +190,8 @@ const STAGE_HP = [0, 1, 1, 1.6, 1.6];          // monster HP times this, by stag
 const MINI_AT = [[], [60], [60], [45, 80], []];  // when mini-bosses arrive (seconds into each stage)
 const MINI = { hp: 6, r: 1.8, dmg: 1.5, speed: 60, xp: 10 }; // hp, size and damage are times a normal evolved monster's
 const SWARM = { every: 0.15, speed: 1.6 };   // while a gate is open: seconds between spawns, and how much faster they chase
+const COINS = { chance: 0.35, small: 1, evolved: 3, pile: 5 };          // chance that a monster drops a coin, what it is worth, and how many evolved coins a mini-boss drops
+const BONUS = { stage: 10, minis: 10, quick: 10, quickTime: 15 };        // on the "Stage complete" card: per stage number, all mini-bosses beaten, out within quickTime seconds
 const lastWave = () => arena ? STAGES + 1 : WAVES; // the one with the boss
 const waveLength = () => arena ? STAGE_LENGTH : WAVE_LENGTH;
 
@@ -432,7 +439,7 @@ let muted = false, voices = 0;
 try { muted = JSON.parse(localStorage.getItem('creatureSurvivors.muted')) === true; } catch (e) { /* storage blocked */ }
 if (typeof Audio !== 'undefined') // the test bot has no Audio
   for (const id of [...Object.keys(SKILLS), 'fireball_hit', 'waterjet_hit', 'iceshot_hit', 'rockthrow_hit', 'dash', 'levelup', 'wavestart',
-                    'bolt', 'hit', 'kill', 'hurt', 'growl'])
+                    'bolt', 'hit', 'kill', 'hurt', 'growl', 'coin'])
     SOUND[id] = new Audio(`sfx/${id}.wav`);
 function sfx(id, vol = 0.5) {
   const a = SOUND[id], now = performance.now();
@@ -505,6 +512,8 @@ let effects = [];
 let player, team, enemies, shots, pickups, texts, stats, time, spawnTimer, currentChoices;
 let wave, waveTime, breakLeft, boss, banner, map, starter;
 let exit = null, lastExit = null; // the open gate you must run to (null = all closed), and the one before it
+let coins = 0, coinAt = -9;       // your money this run, and when the last coin came in (the counter pops)
+let stageLog = { coins: 0, minis: 0, openAt: 0 }; // this stage: coins picked up, mini-bosses beaten, when the gate opened
 let zones = [], timers = [], pickerQueue = [];
 let parts = [], marks = [], quake = { amp: 0, at: -1e9 }; // effect particles, scorch marks and screen shake (looks only)
 let freezeUntil = 0; // the game holds still until this real time (ms)
@@ -525,7 +534,7 @@ function startRun(starterId, mapId) {
   team = [makeMember(starterId, TIERS[SPECIES[starterId].type][0])];
   enemies = []; shots = []; pickups = []; texts = []; effects = []; zones = []; timers = []; pickerQueue = []; parts = []; marks = []; quake = { amp: 0, at: -1e9 }; freezeUntil = 0;
   stats = { power: 1, haste: 1, range: 1, multishot: 1, pierce: 0 };
-  time = 0; boss = null; exit = lastExit = null;
+  time = 0; boss = null; exit = lastExit = null; coins = 0; coinAt = -9;
   poolSalt = Math.floor(random() * 2 ** 31); // a new pool layout each run
   wind = { next: WIND_EVERY, left: 0, vx: 0, vy: 0 };
   setOverlay(null);
@@ -533,7 +542,7 @@ function startRun(starterId, mapId) {
 }
 
 function startWave(n) {
-  wave = n; waveTime = 0; spawnTimer = 0.5; exit = null;
+  wave = n; waveTime = 0; spawnTimer = 0.5; exit = null; stageLog = { coins: 0, minis: 0, openAt: 0 };
   state = 'PLAYING';
   sfx('wavestart');
   if (n === lastWave()) {
@@ -549,22 +558,36 @@ function startBreak() {
   breakLeft = BREAK_LENGTH;
   enemies = []; shots = [];
   player.hp = Math.min(player.maxHp, player.hp + player.maxHp * 0.3);
-  showBanner(`${arena ? 'You escaped' : `Wave ${wave} cleared`}! +30% HP`);
-  openReward();
+  if (arena) { banner = null; openStageCard(); } // the card says it all
+  else { showBanner(`Wave ${wave} cleared! +30% HP`); openReward(); }
 }
 
 function openExit() { // the stage timer ran out: one random gate opens, never the one you used last
   exit = lastExit = pick(arena.gates.filter(g => g !== lastExit));
-  spawnTimer = 0;
+  spawnTimer = 0; stageLog.openAt = time;
   showBanner('ESCAPE! Follow the arrow'); sfx('growl', 0.6); shake(6);
 }
 function touchesExit(o) { // is the circle o against the open gate?
   return Math.max(Math.abs(o.x - exit.x) - exit.w / 2, 0) ** 2 + Math.max(Math.abs(o.y - exit.y) - exit.h / 2, 0) ** 2 <= (o.r + 2) ** 2;
 }
 function leaveStage() { // through the gate: the swarm is left behind, and the next stage starts in the middle again
-  exit = null; zones = []; timers = []; marks = []; player.dashLeft = 0;
+  exit = null; zones = []; timers = []; marks = []; pickups = []; player.dashLeft = 0; // coins still on the floor are lost
   Object.assign(player, arenaStart(arena));
   startBreak();
+}
+
+function stageRewards(stage, minis, seconds) { // the bonuses you earned, as [text, coins]
+  const out = [[`Stage ${stage} cleared`, BONUS.stage * stage]];
+  if (minis >= MINI_AT[stage].length) out.push([minis > 1 ? 'Both mini-bosses beaten' : 'Mini-boss beaten', BONUS.minis]);
+  if (seconds <= BONUS.quickTime) out.push([`Quick escape (${Math.ceil(seconds)}s)`, BONUS.quick]);
+  return out;
+}
+function openStageCard() { // pays the bonuses, shows the sum, then on to the element pick
+  const bonuses = stageRewards(wave, stageLog.minis, time - stageLog.openAt);
+  for (const [, n] of bonuses) coins += n;
+  const row = ([text, n], cls = '') => `<div class="${cls}"><span>${text}</span><span>${n}</span></div>`;
+  openPicker(`${MAPS[map].name} ${wave}/${STAGES}: stage complete!`, [{ name: 'Continue', text: 'You heal 30% HP. Next: pick an element', apply: openReward }],
+    row(['Coins collected', stageLog.coins]) + bonuses.map(b => row([b[0], '+' + b[1]])).join('') + row(['Your coins', coins], 'total'));
 }
 
 const xpNeeded = lvl => 5 + lvl * 5;
@@ -712,12 +735,13 @@ const openLevelUp = () => openPicker('Level up! Pick one', rollChoices());
 
 // One popup for level-ups and wave rewards. The game waits while it's open (state LEVEL_UP).
 // If one is already open, the new one waits in a queue so neither is lost.
-function openPicker(title, choices) {
-  if (state === 'LEVEL_UP') return pickerQueue.push([title, choices]);
+function openPicker(title, choices, info = '') { // info: lines shown above the choices
+  if (state === 'LEVEL_UP') return pickerQueue.push([title, choices, info]);
   resumeState = state;
   state = 'LEVEL_UP';
   currentChoices = choices;
-  document.getElementById('pickTitle').textContent = `${title} (1-${choices.length})`;
+  document.getElementById('pickTitle').textContent = choices.length > 1 ? `${title} (1-${choices.length})` : title;
+  document.getElementById('pickInfo').innerHTML = info;
   const box = document.getElementById('choices');
   box.innerHTML = '';
   currentChoices.forEach((u, i) => {
@@ -973,16 +997,18 @@ function update(dt) {
   }
   enemies = enemies.filter(e => e.hp > 0);
 
-  // XP gems: pulled in when close, and from anywhere during a break
+  // XP gems, or coins in an arena: pulled in when close, and from anywhere during a break
   const magnet = state === 'WAVE_BREAK' ? Infinity : 90;
   for (const g of pickups) {
     const d = Math.hypot(player.x - g.x, player.y - g.y);
     if (d < magnet && d > 1) { const v = state === 'WAVE_BREAK' ? 600 : 300; g.x += (player.x - g.x) / d * v * dt; g.y += (player.y - g.y) / d * v * dt; }
     if (!circlesHit(g, player)) continue;
     g.taken = true;
-    gainXp(g.v);
+    if (g.coin) { coins += g.v; stageLog.coins += g.v; coinAt = time; sfx('coin', 0.35); }
+    else gainXp(g.v);
   }
   pickups = pickups.filter(g => !g.taken);
+  if (arena && player.xp >= xpNeeded(player.level)) gainXp(0); // XP from this frame's kills: level up now, not in the middle of a hit
 
   for (const t of texts) { t.y -= 30 * dt; t.life -= dt; }
   texts = texts.filter(t => t.life > 0);
@@ -1019,10 +1045,20 @@ function deathLook(e, p) { // the body is thrown back and breaks up, and leaves 
 }
 
 function dropLoot(e, killer) {
-  if (e.boss || exit && !e.mini) return; // once the gate is open the swarm gives nothing, so staying behind is no way to farm levels
+  if (e.boss || exit && !e.mini) return; // once the gate is open the swarm gives nothing, so staying behind is no way to farm
   const evolved = !SPECIES[e.id].evolvesTo;
-  pickups.push({ x: e.x, y: e.y, r: 5, v: e.mini ? MINI.xp : evolved ? 3 : 1 });
+  const xp = e.mini ? MINI.xp : evolved ? 3 : 1;
+  if (arena) { player.xp += xp; dropCoins(e, evolved); } // no gems here: XP comes at once, update() opens the level-up
+  else pickups.push({ x: e.x, y: e.y, r: 5, v: xp });
   if (killer && ++killer.kills % 15 === 0 && team.includes(killer)) levelUpMember(killer); // skills (no killer) don't train anyone
+}
+
+function dropCoins(e, evolved) {
+  if (e.mini) { // a pile, spread out a little
+    stageLog.minis++;
+    for (let i = 0; i < COINS.pile; i++) { const a = i / COINS.pile * Math.PI * 2; pickups.push({ x: e.x + Math.cos(a) * 18, y: e.y + Math.sin(a) * 18, r: 6, v: COINS.evolved, coin: true }); }
+  } else if (wave < lastWave() && random() < COINS.chance) // not in the boss stage: it has no timer, so it would be a money farm
+    pickups.push({ x: e.x, y: e.y, r: 6, v: evolved ? COINS.evolved : COINS.small, coin: true });
 }
 
 function addText(x, y, s, color, life) { texts.push({ x, y, s: String(s), color, life }); }
@@ -1098,7 +1134,7 @@ function draw() {
   drawPlayer(0.45); // a see-through copy on top, so you never lose him in a crowd or behind a rock
 
   // From here on things glow: they are drawn on top of the darkness
-  for (const p of pickups) { glowAt(p.x, p.y, 16, p.v > 1 ? '#c6f' : '#7ef', 0.5); ctx.fillStyle = p.v > 1 ? '#e2a8ff' : '#b8f6ff'; ctx.beginPath(); ctx.moveTo(p.x, p.y - 5); ctx.lineTo(p.x + 3.5, p.y); ctx.lineTo(p.x, p.y + 5); ctx.lineTo(p.x - 3.5, p.y); ctx.fill(); }
+  for (const p of pickups) { if (p.coin) { drawCoin(p.x, p.y, p.v > 1 ? 7 : 5, time * 5 + p.x); continue; } glowAt(p.x, p.y, 16, p.v > 1 ? '#c6f' : '#7ef', 0.5); ctx.fillStyle = p.v > 1 ? '#e2a8ff' : '#b8f6ff'; ctx.beginPath(); ctx.moveTo(p.x, p.y - 5); ctx.lineTo(p.x + 3.5, p.y); ctx.lineTo(p.x, p.y + 5); ctx.lineTo(p.x - 3.5, p.y); ctx.fill(); }
   for (const p of shots) { // skill shots use their sprite, turned the way they fly; basic shots look the way the class says
     const fx = p.style.fx, flame = fx === 'flamethrower'; // flames don't turn, and grow as they age
     if (fx && deep) continue;
@@ -1304,6 +1340,13 @@ function drawArenaFloor(VW, VH) {
   ctx.drawImage(art.pic, x, y, w, h, x, y, w, h);
   flowLava(art, art.flow);
   ctx.drawImage(art.over, x, y, w, h, x, y, w, h);
+}
+function drawCoin(x, y, r, turn) { // a gold coin spinning on the spot
+  const w = Math.max(0.25, Math.abs(Math.cos(turn)));
+  glowAt(x, y, r * 3, '#fb3', 0.5);
+  ctx.fillStyle = '#8a5a10'; ctx.beginPath(); ctx.ellipse(x, y + 1, r * w + 1, r + 1, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffd04a'; ctx.beginPath(); ctx.ellipse(x, y, r * w, r, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff3b0'; ctx.beginPath(); ctx.ellipse(x - r * w * 0.25, y - r * 0.25, r * w * 0.35, r * 0.4, 0, 0, Math.PI * 2); ctx.fill();
 }
 function drawExit() { // the open gate: the bars are gone and cold daylight pours in, the one blue thing in the Volcano
   const beat = 0.8 + 0.2 * Math.sin(time * 6), x = exit.x - exit.w / 2, y = exit.y - exit.h / 2;
@@ -1521,6 +1564,13 @@ function drawHud(W, H) {
     ctx.strokeText(text, W / 2, 44); ctx.fillText(text, W / 2, 44);
   }
 
+  if (arena) { // your coins, top right; the number swells when one comes in
+    const pop = Math.max(0, 1 - (time - coinAt) / 0.2), text = String(coins);
+    ctx.textAlign = 'right'; ctx.font = `bold ${22 + 5 * pop}px system-ui`; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.fillStyle = '#ffd04a';
+    ctx.strokeText(text, W - 18, 36); ctx.fillText(text, W - 18, 36);
+    drawCoin(W - 34 - ctx.measureText(text).width, 28, 9, 0);
+  }
+
   if (boss && boss.hp > 0) {
     ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = 'bold 14px system-ui';
     ctx.fillText(`Giant ${SPECIES[boss.id].name} (${SPECIES[boss.id].type})`, W / 2, 22);
@@ -1642,7 +1692,7 @@ window.game = {
     startWave(n);
   },
   // Live objects, for reading: change them only to set up a test on purpose.
-  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, pickups, boss, exit, stats, progress,
+  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, pickups, coins, boss, exit, stats, progress,
                  choices: state === 'LEVEL_UP' ? currentChoices.map(u => u.name) : null }),
   isOpen, inPool, inLava: (x, y) => inLava(x, y), solidAt: (x, y) => !!arena && solidAt(arena, x, y), arenaSize: () => arena && { w: arena.w, h: arena.h }, SPECIES, SKILLS, MAPS, BASE_FORMS, MAX_TEAM,
 };

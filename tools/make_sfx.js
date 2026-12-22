@@ -35,6 +35,7 @@ const S = {
   hit:           [{wave:'sine', f0:1320, f1:1250, dur:.09, vol:.12}, {wave:'sine', f0:1980, f1:1900, dur:.12, vol:.06, at:.02}, {wave:'noise', filter:'bp', c0:2500, c1:1500, dur:.04, vol:.12}],
   kill:          [{wave:'noise', filter:'lp', c0:1800, c1:120, dur:.22, vol:.4, crackle:.7}, {wave:'sine', f0:130, f1:38, dur:.2, vol:.45}],
   hurt:          [{wave:'saw', f0:190, f1:70, dur:.18, vol:.18}, {wave:'noise', filter:'lp', c0:1200, c1:150, dur:.2, vol:.4}],
+  coin:          [{wave:'sine', f0:988, f1:988, dur:.06, vol:.12}, {wave:'sine', f0:1319, f1:1319, dur:.16, vol:.12, at:.05}],
   growl:         [{wave:'saw', f0:75, f1:48, dur:.8, vol:.3, atk:.15}, {wave:'noise', filter:'lp', c0:380, c1:160, dur:.8, vol:.4, atk:.15, wob:18}],
   wavestart:     [{wave:'tri', f0:392, f1:392, dur:.25, vol:.15}, {wave:'tri', f0:523, f1:523, dur:.35, vol:.15, at:.2}],
 };

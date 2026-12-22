@@ -2,6 +2,17 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: Coins and the "Stage complete" card (slice 3)
+- **What (Volcano only):**
+  - Monsters sometimes drop a coin, evolved ones a bigger one, mini-bosses a pile (`COINS` `index.html:193`, `dropCoins` `:1056`). Walk near to collect. Your total is at the top right (`:1567`), with a soft new sound (`sfx/coin.wav`).
+  - Kills give XP at once, with no gems to collect (`:1051`, level-ups open at `:1011`).
+  - After each escape a card adds up your coins and bonuses: stage cleared, mini-bosses beaten, out within 15 seconds (`BONUS` `:194`, `openStageCard` `:585`).
+  - Coins left on the floor are lost when you leave (`:574`). The swarm and the boss stage drop none, so waiting around earns nothing.
+- **Why:** slice 3 of the arena design. The coins are for the shop in slice 4; for now they buy nothing.
+- **Checked:** arena tests 26/26 (7 new), combat tests 10/10, `node tools/sim.js 5 1` 4/5 won (Volcano 1 of 2), other maps play exactly as before, no browser errors.
+- **Balance:** the bot, picking cards at random, wins 20 of 48 Volcano runs (22 before). It has about 75 coins after stage 1, 160 after stage 2 and 320 after stage 3: use these to set shop prices.
+- **Skills:** writing-plans (starting the slice), test-driven-development (the rules), verify and claude-in-chrome (after the change; found a banner overlapping the card).
+
 ## 2026-12-22: Strong orbs no longer make the Volcano too easy
 - **What:**
   - Stage 3 and the boss stage have monsters with 1.6 times the HP (`STAGE_HP` `index.html:184`, used at `:804`).
