@@ -314,4 +314,487 @@ test('the giant boss leaves no trail', () => {
   const { game, t, all } = duel(300, 0, 'blazefang'); all[0].x += 5000; const b = t.ev("spawnEnemy('blazefang', true)"), p = game.peek().player;
   b.x = p.x + 250; b.y = p.y; wind(b, 'leap', 0.05); until(game, () => b.mode === 'rest'); return fires(game).length ? 'it did' : '';
 });
+// ---- Cindermane, the Volcano boss: three skills you learn to read ----
+// A quiet Volcano with the boss as the only enemy, dx, dy from you, nothing of yours hurting it.
+function cinder(dx, dy) {
+  const s = duel(dx, dy, 'emberkit', [], 'volcano'); s.t.enemies().length = 0;
+  const e = s.t.spawnEnemy('blazefang', true); e.x = s.p.x + dx; e.y = s.p.y + dy; e.hp = e.maxHp = 1e6; e.lungeCd = 0;
+  s.t.ev('boss = enemies[0]'); s.e = e; return s;
+}
+test('the Volcano boss is called Cindermane; the other maps keep their giant', () => {
+  const v = load(); v.game.seed(1); v.game.start('emberkit', 'volcano'); v.game.skipToWave(4);
+  const said = v.t.ev('banner.text'); if (!said.includes('Cindermane') || said.includes('Blazefang')) return `Volcano banner: ${said}`;
+  const c = load(); c.game.seed(1); c.game.start('emberkit', 'cloud'); c.game.skipToWave(5);
+  if (c.t.ev('bossRow(boss)') !== undefined) return 'the Cloud giant has a boss row';
+  if (!c.t.ev('banner.text').includes('A giant')) return `Cloud banner: ${c.t.ev('banner.text')}`;
+  return c.t.ev('attackRow(boss) === BOSS_LUNGE') ? '' : 'the Cloud giant lost its charge';
+});
+test('Cindermane never uses the same skill twice in a row, and no Cinder Quake above half health', () => {
+  const { game, t, p, e } = cinder(120, 0), seen = [];
+  while (seen.length < 60) {
+    if (until(game, () => e.mode === 'windup', 600) >= 600) return `no skill after ${seen.length}`;
+    seen.push(e.attack); Object.assign(e, { mode: 'chase', modeLeft: 0, lungeCd: 0, x: p.x + 120, y: p.y });
+  }
+  if (seen.some((k, i) => k === seen[i - 1])) return 'the same skill twice: ' + seen.join(' ');
+  if (seen.includes('quake')) return 'a quake above half health';
+  const n = k => seen.filter(x => x === k).length;
+  return n('pounce') >= 20 && n('breath') >= 20 ? '' : `pounce ${n('pounce')}, breath ${n('breath')}`;
+});
+test('running away does not save you', () => {
+  const { t, e } = cinder(280, 0);
+  const speed = t.ev('walk(enemies[0], 280).speed'); if (!(speed >= 170)) return `walks ${speed} px/s at 280px`;
+  e.last = 'pounce'; const can = t.ev('skillsFor(enemies[0], 320)');
+  return JSON.stringify(can) === '["breath"]' ? '' : `may use ${JSON.stringify(can)}`;
+});
+// ---- Ember Pounce: it leaps to a circle on the ground ----
+const pounce = (dx, dy = 0) => { const s = cinder(dx, dy); wind(s.e, 'pounce', 0.9); return s; }; // its warning has just begun
+const landed = e => () => e.mode === 'rest';
+// True when a body of radius r at (x, y) touches no solid tile (a hair of overlap from rounding is fine).
+function openFloor(game, x, y, r) {
+  for (let c = Math.floor((x - r) / 32); c <= Math.floor((x + r) / 32); c++) for (let q = Math.floor((y - r) / 32); q <= Math.floor((y + r) / 32); q++) {
+    const nx = Math.max(c * 32, Math.min(x, c * 32 + 32)), ny = Math.max(q * 32, Math.min(y, q * 32 + 32));
+    if (game.solidAt(c * 32 + 16, q * 32 + 16) && Math.hypot(x - nx, y - ny) < r - 0.01) return false;
+  }
+  return true;
+}
+test('Ember Pounce: circle first, follows you, then locks 0.7s before it lands', () => {
+  const { game, p, e } = pounce(250), hp = p.hp; let still = 0, x = null, followed = 0, early = false;
+  const n = until(game, () => {
+    if (e.mode === 'rest') return true;
+    if (p.hp < hp) { early = true; return true; }
+    if (e.tx === x) still++; else { if (still) return true; followed++; x = e.tx; }
+    p.x -= 1; return false; // you keep walking left
+  }, 200);
+  if (early) return 'hurt before it landed';
+  if (e.mode !== 'rest') return `after ${n} frames: ${e.mode}, followed ${followed}, still ${still}`;
+  if (followed < 30) return `followed you for only ${followed} frames`;
+  return Math.abs((still + 1) / 60 - 0.7) <= 0.05 ? '' : `locked ${((still + 1) / 60).toFixed(2)}s before it landed`;
+});
+test('Ember Pounce hits inside its circle and misses outside it or while dashing', () => {
+  for (const [off, dash, hurt] of [[90, false, true], [115, false, false], [0, true, false]]) {
+    const { game, p, e } = pounce(250), hp = p.hp;
+    until(game, () => e.mode === 'lunge' && e.modeLeft < 0.05); if (e.mode !== 'lunge') return 'it never leapt';
+    p.x = e.tx; p.y = e.ty + off; if (dash) p.dashLeft = 0.18; // below the spot, so it doesn't come past you
+    until(game, landed(e)); if (Math.hypot(e.x - e.tx, e.y - e.ty) > 1) return 'it landed somewhere else';
+    if (p.hp < hp !== hurt) return `${off}px away, dash ${dash}: hurt ${p.hp < hp}`;
+    if (hurt && Math.abs(hp - p.hp - e.dmg) > 0.5) return `took ${hp - p.hp}, not ${e.dmg}`;
+  }
+  return '';
+});
+test('you can walk out of Ember Pounce', () => {
+  for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowDown']) {
+    const { game, p, e } = pounce(0, 200), hp = p.hp, x = p.x, y = p.y; // it leaps from below
+    if (key === 'ArrowDown') { e.x = p.x + 200; e.y = p.y; }
+    until(game, () => e.modeLeft <= 0.3); game.press(key, true); until(game, landed(e));
+    if (e.mode !== 'rest' || Math.hypot(e.x - x, e.y - y) > 1) return 'it did not land where you stood';
+    if (p.hp < hp) return `walking ${key}: hit, ${away(p, e).toFixed(0)}px from the middle`;
+  }
+  return '';
+});
+test('it always lands on open floor', () => {
+  const { game, t, p, e } = cinder(120, 0), spot = t.ev('landingSpot'), { w, h } = game.arenaSize(), start = { x: p.x, y: p.y };
+  for (const [bx, by] of [[start.x, start.y], [800, 320], [250, 550], [1300, 550]]) { // the boss leaps from each side of the crater
+    if (!openFloor(game, bx, by, 42)) return `test mistake: the boss can't stand at ${bx},${by}`;
+    e.x = bx; e.y = by;
+    for (let y = 16; y < h; y += 32) for (let x = 16; x < w; x += 32) if (!game.solidAt(x, y)) for (const [i, j] of [[0, 0], [15, 15], [-15, 15], [15, -15], [-15, -15]]) {
+      if (!openFloor(game, x + i, y + j, p.r)) continue; // you can't stand there yourself
+      const s = spot(e, x + i, y + j);
+      if (Math.hypot(s.x - x - i, s.y - y - j) > 100) return `from ${bx},${by} to ${x + i},${y + j}: lands far away, at ${s.x.toFixed(0)},${s.y.toFixed(0)}`;
+      if (!openFloor(game, s.x, s.y, e.r)) return `from ${bx},${by} to ${x + i},${y + j}: in a wall at ${s.x.toFixed(0)},${s.y.toFixed(0)}`;
+    }
+  }
+  p.x = 32 + p.r; p.y = 550; e.x = p.x + 250; e.y = p.y; wind(e, 'pounce', 0.9); game.step(1); // you hug the left wall
+  const warned = { x: e.tx, y: e.ty }; if (!openFloor(game, warned.x, warned.y, e.r)) return 'it warns about a spot inside a wall';
+  until(game, landed(e)); return e.mode === 'rest' && Math.hypot(e.x - warned.x, e.y - warned.y) < 1 ? '' : 'it did not land where it warned';
+});
+test('nothing hits you while it is in the air', () => {
+  const { game, p, e } = pounce(300), hp = p.hp; let nearest = 1e9;
+  until(game, () => e.mode === 'lunge'); p.x = e.tx + 150; p.y = e.ty; // right under its flight, outside the circle
+  until(game, () => { if (e.mode === 'lunge') nearest = Math.min(nearest, away(p, e)); return e.mode === 'rest'; });
+  if (nearest > 20) return `it never flew over you (${nearest.toFixed(0)}px)`;
+  return p.hp < hp ? 'hurt from the air' : '';
+});
+test('slowed by water it still lands in its circle', () => {
+  const flight = slow => {
+    const { game, t, e } = pounce(250); until(game, () => e.mode === 'lunge' && e.modeLeft <= 0.2);
+    if (slow) { e.slowBy = 0.5; e.slowUntil = t.ev('time') + 9; }
+    return { n: until(game, landed(e)), off: Math.hypot(e.x - e.tx, e.y - e.ty) };
+  };
+  const a = flight(false), b = flight(true);
+  if (a.off > 1 || b.off > 1) return `landed ${a.off.toFixed(0)}px and, slowed, ${b.off.toFixed(0)}px from its spot`;
+  return b.n >= a.n * 1.8 ? '' : `slowed ${b.n} frames, normal ${a.n}`;
+});
+test('a level-up card stops the skill', () => {
+  const { game, t, e } = pounce(250); game.step(20); t.ev('openLevelUp()');
+  if (game.peek().state !== 'LEVEL_UP') return 'no card opened';
+  const left = e.modeLeft; game.step(60); return e.mode === 'windup' && e.modeLeft === left ? '' : `${left} became ${e.modeLeft}`;
+});
+test('after a rest Cindermane waits 2 to 3.5 seconds before the next skill', () => {
+  const { game, t, e } = cinder(250, 0), [low, high] = t.ev('BOSSES.volcano.wait'); if (low !== 2 || high !== 3.5) return `the row says ${low} to ${high}`;
+  const waits = []; for (let i = 0; i < 30; i++) { Object.assign(e, { mode: 'rest', attack: 'pounce', modeLeft: 0.01 }); game.step(1); waits.push(e.lungeCd); }
+  if (waits.some(w => w < low || w > high)) return `waited ${waits.map(w => w.toFixed(1)).join(' ')}`;
+  return Math.max(...waits) - Math.min(...waits) > 0.5 ? '' : 'always the same wait';
+});
+// ---- Furnace Breath: a cone of fire that sweeps across ----
+// Its warning has just begun, on open floor in the north. You stand dist px to its right (face 1) or left (-1); the fire turns clockwise on screen (side 1) or back (-1).
+function breath(dist, side = 1, face = 1) {
+  const s = cinder(0, 0); s.e.x = 800; s.e.y = s.p.y = 250; s.p.x = 800 + face * dist; s.e.side = side;
+  wind(s.e, 'breath', 1.1); s.beam = () => s.t.ev('beamAngle(enemies[0])'); return s;
+}
+const openGround = ({ t, p }) => { t.ev('arena = null'); p.lavaCd = 1e9; }; // no walls in the way, and lava doesn't burn: only the fire can hurt
+const turnTo = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b)); // from angle b to angle a the short way round
+test('a slightly faster player cannot stay out of reach of its breath', () => {
+  const s = cinder(-400, 0), { game, p, e } = s; openGround(s); e.last = 'pounce'; p.speed = 190; // one speed upgrade from the shop and one speed card
+  game.press('ArrowRight', true); const n = until(game, () => e.mode === 'windup'); // it starts out of range and has to catch up
+  return e.mode === 'windup' && e.attack === 'breath' ? '' : `no breath in ${n / 60}s, ${away(p, e).toFixed(0)}px behind you`;
+});
+test('Furnace Breath: 1.1s of warning, then the fire sweeps across in 1.8s', () => {
+  for (const slow of [1, 0.5]) for (const side of [1, -1]) {
+    const { game, t, p, e, beam } = breath(200, side), hp = p.hp; if (slow < 1) { e.slowBy = slow; e.slowUntil = t.ev('time') + 99; }
+    const warned = until(game, () => e.mode !== 'windup' || p.hp < hp) / 60 * slow;
+    if (p.hp < hp) return 'hurt during the warning'; if (Math.abs(warned - 1.1) > 0.04) return `${warned}s of warning`;
+    const from = turnTo(beam(), e.lungeAng) * side; let to = from, back = false;
+    const swept = until(game, () => { if (e.mode !== 'lunge') return true; const now = turnTo(beam(), e.lungeAng) * side; if (now < to) back = true; to = now; return false; }) / 60 * slow;
+    if (back) return 'it turned back'; if (Math.abs(swept - 1.8) > 0.04) return `swept for ${swept}s`;
+    if (Math.abs(from + 0.6) > 0.02 || Math.abs(to - 0.6) > 0.02) return `side ${side}: from ${from} to ${to}`;
+  }
+  return '';
+});
+test('which way the breath sweeps is drawn when its warning starts', () => {
+  const { game, t, p, e } = cinder(250, 0), seen = new Set();
+  for (let i = 0; i < 20; i++) {
+    Object.assign(e, { mode: 'chase', lungeCd: 0, last: 'pounce', x: p.x + 250, y: p.y }); game.step(1); if (e.attack !== 'breath') return e.attack;
+    const side = e.side; seen.add(side); until(game, () => e.mode === 'rest'); if (e.side !== side) return 'it changed its mind';
+  }
+  return seen.has(1) && seen.has(-1) && seen.size === 2 ? '' : `sides: ${[...seen]}`;
+});
+test('Furnace Breath hits inside the fire only', () => {
+  for (const face of [1, -1]) { // to the left, angles jump from pi to -pi
+    for (const [off, dash, hurt] of [[0, false, true], [0.3, false, true], [-0.3, false, true], [0.4, false, false], [-0.4, false, false], [0, true, false]]) { // you move along with the fire
+      const s = breath(200, 1, face), { game, p, e, beam } = s; openGround(s); let frames = 0, hits = 0, took = 0; until(game, () => e.mode === 'lunge');
+      while (e.mode === 'lunge') { const a = beam() + off; p.x = e.x + Math.cos(a) * 200; p.y = e.y + Math.sin(a) * 200; if (dash) p.dashLeft = 0.18; p.hurtCd = e.hits = 0; const was = p.hp; game.step(1); if (e.mode === 'lunge') frames++; if (p.hp < was) { hits++; took = was - p.hp; } }
+      if (frames < 100 || hits !== (hurt ? frames : 0)) return `facing ${face}, ${off} rad beside it, dash ${dash}: hit in ${hits} of ${frames} frames`;
+      if (hurt && Math.abs(took - e.dmg / 2) > 0.5) return `took ${took}, not half of ${e.dmg}`;
+    }
+    for (const [d, hurt] of [[335, true], [350, false]]) { // you stand still and it comes past
+      const s = breath(d, 1, face), { game, p, e } = s, hp = p.hp; openGround(s); until(game, landed(e)); if (p.hp < hp !== hurt) return `facing ${face}, at ${d}px: hurt ${p.hp < hp}`;
+    }
+  }
+  return '';
+});
+test('one Furnace Breath hits you at most 3 times, also when water slows the boss', () => {
+  const wrong = [];
+  for (const slow of [1, 0.5, 0.15]) for (const move of [false, true]) { // you stand still, or you stay in the middle of the fire all the way
+    const s = breath(200), { game, t, p, e, beam } = s; openGround(s); p.hp = 1e6; if (slow < 1) { e.slowBy = slow; e.slowUntil = t.ev('time') + 99; }
+    for (const nth of ['first', 'next']) { // the count starts again for the next breath
+      wind(e, 'breath', 0.1); p.x = e.x + 200; p.y = e.y; until(game, () => e.mode === 'lunge'); let hits = 0;
+      while (e.mode === 'lunge') { if (move) { p.x = e.x + Math.cos(beam()) * 200; p.y = e.y + Math.sin(beam()) * 200; } const was = p.hp; game.step(1); if (p.hp < was) hits++; }
+      if (move ? hits !== 3 : hits < 1 || hits > 3) wrong.push(`boss at ${slow} speed, you ${move ? 'move along' : 'stand still'}, ${nth} breath: ${hits} hits`);
+    }
+  }
+  return wrong.join('; ');
+});
+test('you can get away from Furnace Breath', () => {
+  for (const face of [1, -1]) for (const side of [1, -1]) for (const [d, key] of [[100, side * face > 0 ? 'ArrowDown' : 'ArrowUp'], [260, face > 0 ? 'ArrowRight' : 'ArrowLeft']]) { // round it, the way the fire turns; or straight back
+    const s = breath(d, side, face), { game, p, e } = s, hp = p.hp; openGround(s); until(game, () => e.modeLeft <= 0.45); // you start when the aim locks
+    game.press(key, true); until(game, landed(e));
+    if (e.mode !== 'rest') return 'it never finished'; if (p.hp < hp) return `from ${d}px, facing ${face}, side ${side}: hit`;
+  }
+  return '';
+});
+test('a wall stops the fire', () => {
+  const behind = y => { // you, 240px away; at y = 208 a rock spire stands between
+    const { game, t, p, e } = breath(240); e.x = 500; p.x = 740; e.y = p.y = y; const hp = p.hp; until(game, () => e.mode === 'lunge');
+    const reach = t.ev('fireReach(enemies[0], 0)'); until(game, landed(e)); return { reach, hurt: p.hp < hp };
+  };
+  const open = behind(144), wall = behind(208);
+  if (!open.hurt || open.reach !== 330) return `without a wall: hurt ${open.hurt}, reach ${open.reach}`;
+  return !wall.hurt && Math.abs(wall.reach - 108) < 0.01 ? '' : `behind a wall: hurt ${wall.hurt}, reach ${wall.reach}`;
+});
+test('fireReach stops at the first wall in every direction, and lava does not stop it', () => {
+  const { game, t, e } = breath(200), reach = t.ev('fireReach'); let lava = 0, walls = 0;
+  for (const [x, y] of [[800, 250], [300, 200], [74, 550], [1300, 800], [1526, 1014]]) for (let k = 0; k < 64; k++) { // 64 ways, straight along the tiles too
+    e.x = x; e.y = y; const a = k / 32 * Math.PI, far = reach(e, a), ux = Math.cos(a), uy = Math.sin(a), got = `from ${x},${y} at ${a.toFixed(2)}: ${far}`;
+    if (!(far > 0 && far <= 330)) return got;
+    for (let d = 0; d < far - 0.01; d += 1) { if (game.solidAt(x + ux * d, y + uy * d)) return got + `, through a wall at ${d}`; if (game.inLava(x + ux * d, y + uy * d)) lava++; }
+    if (far < 330) { walls++; if (!game.solidAt(x + ux * (far + 0.01), y + uy * (far + 0.01))) return got + ', but no wall there'; }
+  }
+  if (!lava || !walls) return 'test mistake: no lava or no walls in the way';
+  t.ev('arena = null'); return reach(e, 1) === 330 ? '' : 'wrong on a map without walls';
+});
+test('beating it in the middle of its breath', () => {
+  const { game, t, e } = breath(200); until(game, () => e.mode === 'lunge'); game.step(40); if (e.mode !== 'lunge') return e.mode;
+  e.hp = 0; game.step(1); if (game.peek().state !== 'VICTORY') return game.peek().state;
+  game.start('emberkit', 'volcano'); const g = game.peek(), left = [g.hazards.length, g.foeShots.length, g.enemies.length, t.ev('effects.length')];
+  return left.some(Boolean) || g.boss ? `left over: ${left}` : '';
+});
+test('running straight down on a wide screen does not save you either', () => {
+  for (const speed of [170, 190]) { // plain, and with one speed upgrade from the shop plus one speed card
+    const s = cinder(0, -400), { game, t, p, e } = s; openGround(s); t.ev('innerWidth = 1366; innerHeight = 650; resize()');
+    e.last = 'pounce'; p.speed = speed; game.press('ArrowDown', true); until(game, () => e.mode === 'windup'); // it may only start a skill on or close to your screen
+    if (e.mode !== 'windup' || e.attack !== 'breath') return `at ${speed} px/s: no breath in 10s, ${away(p, e).toFixed(0)}px behind you`;
+  }
+  return '';
+});
+test('a very wide window does not save you either', () => {
+  const s = cinder(0, -400), { game, t, p, e } = s; openGround(s); t.ev('innerWidth = 2560; innerHeight = 950; resize()');
+  e.last = 'pounce'; p.speed = 170; game.press('ArrowDown', true); until(game, () => e.mode === 'windup'); // it stays just above your screen: you see its warning on the ground, not its body
+  return e.mode === 'windup' && e.attack === 'breath' ? '' : `no breath in 10s, ${away(p, e).toFixed(0)}px behind you`;
+});
+// ---- Half health: it roars once, gets faster, and may use Cinder Quake ----
+const halfHealth = e => { e.hp = e.maxHp * 0.49; };
+test('at half health it roars once, then may use Cinder Quake', () => {
+  const { game, t, p, e } = cinder(120, 0), hp = p.hp, can = () => t.ev('skillsFor(enemies[0], 120)').join(); game.step(1); // the first skill has begun
+  const last = e.last; Object.assign(e, { mode: 'chase', lungeCd: 0 }); if (!last || can().includes('quake')) return `before: last ${last}, may use ${can()}`;
+  halfHealth(e); game.step(1); if (e.mode !== 'roar' || !e.raged) return `${e.mode}, raged ${e.raged}`;
+  const x = e.x, y = e.y, n = 1 + until(game, () => e.mode !== 'roar');
+  if (Math.abs(n / 60 - 1) > 0.04) return `roared for ${n / 60}s`; if (e.x !== x || e.y !== y) return 'it moved'; if (p.hp < hp) return 'the roar hurt';
+  if (e.last !== last || can().includes(last) || !can().includes('quake')) return `after: last ${e.last}, was ${last}, may use ${can()}`;
+  const seen = [last]; let roars = 0;
+  while (seen.length <= 40) {
+    if (until(game, () => { if (e.mode === 'roar') roars++; return e.mode === 'windup'; }) >= 600) return `no skill after ${seen.length - 1}`;
+    seen.push(e.attack); Object.assign(e, { mode: 'chase', modeLeft: 0, lungeCd: 0, x: p.x + 120, y: p.y });
+  }
+  if (roars) return 'it roared again'; if (seen.some((k, i) => k === seen[i - 1])) return 'the same skill twice: ' + seen.join(' ');
+  return seen.includes('quake') ? '' : 'no quake in 40 skills';
+});
+test('Cinder Quake can start 235 px away, where it follows a walking player, but only after half health', () => {
+  for (const raged of [false, true]) {
+    const { game, p, e } = cinder(235, 0), seen = []; e.raged = raged;
+    while (seen.length < 40) {
+      if (until(game, () => e.mode === 'windup', 600) >= 600) return `raged ${raged}: no skill after ${seen.length}`;
+      seen.push(e.attack); Object.assign(e, { mode: 'chase', modeLeft: 0, lungeCd: 0, x: p.x + 235, y: p.y });
+    }
+    if (seen.includes('quake') !== raged) return `raged ${raged}: ${seen.filter(k => k === 'quake').length} quakes in 40 skills`;
+  }
+  return '';
+});
+test('half health in the middle of a skill', () => {
+  const { game, p, e } = pounce(250), hp = p.hp, modes = [e.mode]; game.step(10); halfHealth(e);
+  until(game, () => { if (e.mode !== modes[modes.length - 1]) modes.push(e.mode); return e.mode === 'roar'; });
+  if (modes.join(' ') !== 'windup lunge rest chase roar') return modes.join(' ');
+  return p.hp < hp ? '' : 'the pounce did not land on you';
+});
+test('after half health its pauses are 25% shorter', () => {
+  const average = raged => {
+    const { game, e } = cinder(250, 0); e.raged = raged; let sum = 0;
+    for (let i = 0; i < 200; i++) { Object.assign(e, { mode: 'rest', attack: 'pounce', modeLeft: 0.01 }); game.step(1); sum += e.lungeCd; }
+    return sum / 200;
+  };
+  const ratio = average(true) / average(false); return Math.abs(ratio / 0.75 - 1) <= 0.05 ? '' : `${ratio.toFixed(2)} times as long`;
+});
+// ---- Cinder Quake: everything close to it ----
+const quake = (dx, dy = 0) => { const s = cinder(dx, dy); s.e.raged = true; wind(s.e, 'quake', 1.2); openGround(s); return s; }; // its warning has just begun
+test('Cinder Quake: 1.2s of warning, one hit within 190 px', () => {
+  for (const [d, dash, hurt] of [[180, false, true], [210, false, false], [180, true, false]]) {
+    const { game, p, e } = quake(d), hp = p.hp; let early = false;
+    const n = until(game, () => { if (e.mode !== 'windup') return true; if (p.hp < hp) early = true; if (dash && e.modeLeft < 0.05) p.dashLeft = 0.18; return false; });
+    if (early) return 'hurt during the warning'; if (Math.abs(n / 60 - 1.2) > 0.04) return `${n / 60}s of warning`; if (e.mode !== 'rest') return e.mode;
+    if (p.hp < hp !== hurt) return `at ${d}px, dash ${dash}: hurt ${p.hp < hp}`;
+    if (hurt && Math.abs(hp - p.hp - e.dmg * 1.1) > 0.5) return `took ${hp - p.hp}, not 1.1 times ${e.dmg}`;
+    const after = p.hp; until(game, () => { p.hurtCd = 0; return e.mode !== 'rest'; }); if (p.hp < after) return `at ${d}px, dash ${dash}: hit after the quake`; // hurtCd = 0: nothing hides a second hit
+  }
+  return '';
+});
+test('you can walk out of Cinder Quake', () => {
+  for (const [dx, dy, key] of [[56, 0, 'ArrowLeft'], [-56, 0, 'ArrowRight'], [0, -56, 'ArrowDown']]) { // it touches you, and you walk away from it
+    const { game, p, e } = quake(dx, dy), hp = p.hp; game.press(key, true); until(game, landed(e));
+    if (e.mode !== 'rest') return 'it never came'; if (p.hp < hp) return `${key}: hit, ${away(p, e).toFixed(0)}px away`;
+  }
+  return '';
+});
+test('the roar and Cinder Quake can be drawn', () => {
+  const s = cinder(120, 0), { game, t, p, e } = s, seen = new Set(); openGround(s); strictScreen(t); halfHealth(e); // the fake screen can't paint the lava map
+  const show = frames => { for (let i = 0; i < frames; i++) { game.step(1); t.ev('draw')(); seen.add(e.mode); } };
+  show(70); e.x = p.x + 120; e.y = p.y; wind(e, 'quake', 1.2); show(100);
+  return ['roar', 'windup', 'rest'].every(m => seen.has(m)) ? '' : `saw only ${[...seen]}`;
+});
+// ---- Its pictures: 8 sides, a pose for every skill, and warnings as big as what hits ----
+const POSES = { idle: [6, 7], stalk: [8, 9], run: [6, 14], crouch: [4, 8], leap: [3, 10], land: [3, 9], inhale: [3, 6], breath: [4, 12], rage: [7, 8] };
+const SIDES = [[-3, 3, 1], [-2, 4, 0], [-1, 3, 0], [0, 2, 0], [1, 1, 0], [2, 0, 0], [3, 1, 1], [4, 2, 1]]; // 45-degree step, row in the sheet, mirrored
+// The fake screen loads no pictures, so stand-ins of the right size take their place; __drawn gets [picture, x, y, width, height in the sheet].
+function sheets({ t }) {
+  for (const m in POSES) t.ev(`SPRITES['boss/cindermane_${m}'] = { sheet: '${m}', width: ${POSES[m][0] * 192}, height: 960 }`);
+  t.ev("SPRITES.blazefang = { sheet: 'blazefang', width: 32, height: 32 }"); t.ev('globalThis.__drawn = []; ctx.drawImage = (img, ...a) => { if (img.sheet) __drawn.push([img.sheet, ...a.slice(0, 4)]); }');
+  return () => t.ev('__drawn.splice(0)');
+}
+test('the pictures of Cindermane are all there and as big as the game thinks', () => {
+  const { t } = load(); if (JSON.stringify(t.ev('POSES')) !== JSON.stringify(POSES)) return 'other frames or speeds: ' + JSON.stringify(t.ev('POSES'));
+  for (const m in POSES) { const b = fs.readFileSync(path.join(root, `sprites/boss/cindermane_${m}.png`)), w = b.readUInt32BE(16), h = b.readUInt32BE(20); if (w !== POSES[m][0] * 192 || h !== 960) return `${m}: ${w}x${h}`; }
+  return '';
+});
+test('it faces you', () => {
+  for (const [k, row, flip] of SIDES) {
+    const a = k * Math.PI / 4, { game, t, p, e } = cinder(-Math.cos(a) * 200, -Math.sin(a) * 200), faced = () => t.ev('faceRow(enemies[0].face)').map(Number).join(), want = `${row},${flip}`;
+    e.lungeCd = 9; game.step(1); if (faced() !== want) return `walking, you at step ${k}: ${faced()}, not ${want}`;
+    e.x = p.x - Math.cos(a) * 200; e.y = p.y - Math.sin(a) * 200; wind(e, 'breath', 1); game.step(1); if (faced() !== want) return `warning, you at step ${k}: ${faced()}, not ${want}`;
+  }
+  return '';
+});
+test('during an attack it looks where the attack goes, not at you', () => {
+  const s = pounce(-250), { game, t, p, e } = s; openGround(s); until(game, () => e.mode === 'lunge'); p.x = e.x - 200; game.step(2);
+  if (t.ev('faceRow(enemies[0].face)')[0] !== 2 || Math.abs(e.face) > 0.01) return `pounce to the right, but it looks at ${e.face}`;
+  const b = breath(200), looks = new Set(); until(b.game, () => b.e.mode === 'lunge'); b.p.x = b.e.x - 200;
+  until(b.game, () => { if (b.e.mode !== 'lunge') return true; if (Math.abs(turnTo(b.beam(), b.e.face)) > 0.01) looks.add('beside the fire'); return false; });
+  return looks.size ? 'it does not look along its fire' : '';
+});
+test('its feet move with the ground: the steps follow how far it walked', () => {
+  const s = cinder(-250, 0), { game, t, e } = s; openGround(s); e.lungeCd = 99;
+  const x = e.x; game.step(30); if (Math.abs(e.walked - (e.x - x)) > 0.01) return `walked ${e.walked}, moved ${e.x - x}`;
+  const pose = (pace, walked) => { Object.assign(e, { pace, walked }); return t.ev('bossPose(enemies[0])').join(); };
+  const got = [pose(0, 50), pose(60, 6), pose(60, 7), pose(60, 56), pose(100, 0), pose(101, 12), pose(101, 13), pose(101, 75)].join(' ').replace(/idle,\d/, 'idle');
+  if (got !== 'idle stalk,0 stalk,1 stalk,0 stalk,0 run,0 run,1 run,0') return got;
+  const was = e.walked, q = pounce(250); until(q.game, landed(q.e)); return e.walked === was && q.e.walked === 0 ? '' : 'a leap counted as walking';
+});
+test('each warning pose runs once, and Cinder Quake keeps it up on its hind legs until it hits', () => {
+  for (const [make, sheet, last] of [[() => pounce(250), 'crouch', 3], [() => breath(200), 'inhale', 2], [() => quake(100), 'rage', 3]]) {
+    const { game, t, e } = make(), seen = []; until(game, () => { if (e.mode !== 'windup') return true; const [m, f] = t.ev('bossPose(enemies[0])'); if (m !== sheet) seen.push(m); else if (f !== seen[seen.length - 1]) seen.push(f); return false; });
+    if (seen.join() !== Array.from({ length: last + 1 }, (_, i) => i).join()) return `${sheet}: ${seen}`;
+    if (sheet === 'rage' && t.ev('bossPose(enemies[0])').join() !== 'rage,4') return `its paws come down late: ${t.ev('bossPose(enemies[0])')}`;
+  }
+  return '';
+});
+test('every pose of Cindermane can be drawn', () => {
+  const seen = new Set(); let bad = '';
+  for (const [k] of SIDES) {
+    const a = k * Math.PI / 4, s = cinder(-Math.cos(a) * 150, -Math.sin(a) * 150), { game, t, p, e } = s, drawn = sheets(s); strictScreen(t);
+    const look = () => { // in the arena with its lava light, then the whole screen (the fake one can't paint the lava map)
+      const was = JSON.stringify(e); t.ev('if (enemies[0].mode === "windup" || enemies[0].mode === "lunge") drawWarning(enemies[0]); drawEnemy(enemies[0])'); if (JSON.stringify(e) !== was) bad = `drawing changed it during ${e.mode}`;
+      t.ev('{ const was = arena; arena = null; draw(); arena = was; }');
+      for (const [m, x, y, w, h] of drawn()) { seen.add(m); if (!POSES[m]) bad = `drew ${m}`; else if (w !== 192 || h !== 192 || !(x >= 0 && x < POSES[m][0] * 192 && x % 192 === 0) || !(y >= 0 && y < 960 && y % 192 === 0)) bad = `${m} at ${x},${y}`; }
+    };
+    const back = () => { e.x = p.x - Math.cos(a) * 150; e.y = p.y - Math.sin(a) * 150; };
+    e.lungeCd = 99; game.step(1); e.pace = 0; look(); for (const pace of [60, 200]) for (let i = 0; i < 20; i++) { e.pace = pace; e.walked += 5; look(); }
+    for (const [attack, left] of [['pounce', 0.9], ['breath', 1.1], ['quake', 1.2]]) {
+      back(); wind(e, attack, left); until(game, () => { look(); e.flash = game.peek().time % 0.4 < 0.1 ? 0.1 : 0; return e.mode === 'chase'; }); if (e.mode !== 'chase') return `${attack} never ended`;
+    }
+    back(); e.lungeCd = 99; e.hp = e.maxHp * 0.4; game.step(1); if (e.mode !== 'roar') return e.mode; until(game, () => { look(); return e.mode !== 'roar'; });
+    e.hp = 0; t.ev("deathLook(enemies[0], { vx: 1, vy: 0 }); globalThis.__ghost = effects.find(f => f.ghost); enemies = []"); drawn(); t.ev('arena = null; draw()');
+    if (!t.ev('__ghost.pic') || !t.ev('__ghost.pic.img.sheet')) return 'the dying shape is not its own picture';
+    if (bad) return `you at step ${k}: ${bad}`;
+  }
+  const missing = Object.keys(POSES).filter(m => !seen.has(m)); return missing.length ? `never drawn: ${missing}` : '';
+});
+test('without its pictures the old Blazefang is drawn', () => {
+  const s = cinder(150, 0), { game, t, e } = s, drawn = sheets(s); openGround(s); strictScreen(t); for (const m in POSES) t.ev(`delete SPRITES['boss/cindermane_${m}']`);
+  for (const attack of ['pounce', 'breath', 'quake']) { wind(e, attack, 0.3); until(game, () => { t.ev('draw()'); return e.mode === 'chase'; }); }
+  const got = new Set(drawn().map(d => d[0])); t.ev('deathLook(enemies[0], { vx: 1, vy: 0 }); draw()');
+  return got.size === 1 && got.has('blazefang') ? '' : `drew ${[...got]}`;
+});
+test('its picture stays until all of it has left the screen', () => {
+  const s = cinder(0, 0), { game, t, p, e } = s, drawn = sheets(s); openGround(s); strictScreen(t); e.lungeCd = 99; game.step(1);
+  for (const [dx, dy, shown] of [[-400 - 130, 0, true], [0, 300 + 180, true], [0, 300 + 400, false], [-400 - 400, 0, false]]) { // the test window is 800x600
+    e.x = p.x + dx; e.y = p.y + dy; drawn(); t.ev('draw()'); if (drawn().length > 0 !== shown) return `at ${dx},${dy}: drawn ${!shown}`;
+  }
+  return '';
+});
+// What a warning paints: circles as [x, y, r], and filled shapes as lists of corner points.
+function painted({ t }) {
+  t.ev(`{ globalThis.__arcs = []; globalThis.__fills = []; let path = []; ctx.beginPath = () => { path = []; }; ctx.moveTo = ctx.lineTo = (x, y) => path.push([x, y]);
+    ctx.arc = (x, y, r) => __arcs.push([x, y, r]); ctx.fill = () => { if (path.length > 2) __fills.push(path); }; }`);
+  return () => { t.ev('__arcs.length = __fills.length = 0; drawWarning(enemies[0])'); return { arcs: t.ev('__arcs'), fills: t.ev('__fills') }; };
+}
+test('the circles of Ember Pounce and Cinder Quake are drawn where they hit, at their true size', () => {
+  const s = pounce(250), { game, p, e } = s, paint = painted(s); let seen = 0, wrong = ''; game.step(1);
+  until(game, () => { if (e.mode === 'rest') return true; const { arcs } = paint(), big = Math.max(...arcs.map(a => a[2])); seen++; if (big !== 95 || arcs.some(a => a[0] !== e.tx || a[1] !== e.ty)) wrong = `pounce, ${e.mode}: ${arcs}`; p.y += 1; return false; });
+  if (wrong) return wrong; if (seen < 70) return `its circle was there for ${seen} frames only`; // until it lands
+  const q = quake(100), arcs = (q.game.step(30), painted(q)().arcs);
+  return Math.max(...arcs.map(a => a[2])) === 190 && arcs.every(a => a[0] === q.e.x && a[1] === q.e.y) ? '' : `quake: ${arcs}`;
+});
+test('the warning of Furnace Breath shows all the fire will reach, brighter where it starts', () => {
+  for (const [y, side] of [[144, 1], [208, 1], [208, -1]]) { // at y = 208 a rock spire stands in the way
+    const s = breath(240, side), { game, t, p, e } = s; e.x = 500; p.x = 740; e.y = p.y = y; game.step(30);
+    let calls = 0; t.ev('{ const real = fireReach; globalThis.__calls = 0; fireReach = (e, a) => { __calls++; return real(e, a); }; }'); const paint = painted(s), { fills } = paint(); calls = t.ev('__calls');
+    if (calls > 64) return `looked for walls ${calls} times for one picture`;
+    const fan = fills[0]?.slice(1), at = ([x, q]) => turnTo(Math.atan2(q - e.y, x - e.x), e.lungeAng) * side; if (!fan) return 'no fan';
+    const [first, last] = [at(fan[0]), at(fan[fan.length - 1])]; if (Math.abs(first + 0.9) > 0.01 || Math.abs(last - 0.9) > 0.01) return `side ${side}: the fan goes from ${first} to ${last}`;
+    for (const c of fan) { const far = t.ev('fireReach')(e, Math.atan2(c[1] - e.y, c[0] - e.x)), d = Math.hypot(c[0] - e.x, c[1] - e.y); if (Math.abs(d - far) > 0.5) return `drawn to ${d}, the fire gets to ${far}`; }
+    const layers = a => fills.filter(f => f.slice(1).some(c => Math.abs(at(c) - a) < 0.03)).length; // how many shapes lie on top of each other there
+    if (layers(-0.8) <= layers(0.8)) return `side ${side}: ${layers(-0.8)} layers where it starts, ${layers(0.8)} where it ends`;
+  }
+  return '';
+});
+// ---- Its fire, light and sound ----
+test('every boss skill has a 3D look', () => {
+  const { t } = load();
+  for (const id of ['pounce_hit', 'breath', 'quake_hit']) { if (!t.looks[id]) return 'no look for ' + id; for (const k of [0, 0.5, 1]) t.looks[id]({ x: 0, y: 0, a: 1, t: k, k, R: 95, r: 20, long: 30, s: 3 }); }
+  return '';
+});
+test('the flames are where the fire hits', () => {
+  const SPARE = 12; // beside a wall a ball may stick out this many px: as much as your own radius
+  for (const [y, face, side] of [[144, 1, 1], [144, -1, 1], [208, 1, -1]]) { // at y = 208 a rock spire stands in the way
+    const s = breath(240, side, face), { game, t, p, e, beam } = s; e.x = 620 - face * 120; p.x = e.x + face * 240; e.y = p.y = y; const puffs = () => t.ev('breathPuffs(enemies[0])');
+    game.step(5); if (puffs().length) return 'flames during the warning'; until(game, () => e.mode === 'lunge');
+    t.ev('{ const real = fireReach; globalThis.__calls = 0; fireReach = (e, a) => { __calls++; return real(e, a); }; }'); let front = 0, frames = 0;
+    while (e.mode === 'lunge') {
+      const was = JSON.stringify(e); t.ev('__calls = 0'); const all = puffs(), calls = t.ev('__calls'); frames++;
+      if (JSON.stringify(e) !== was) return 'drawing changed the boss'; if (calls > 13) return `looked for walls ${calls} times`; if (all.length < 5 || all.length > 44) return `${all.length} flames`;
+      for (const f of all) {
+        const a = Math.atan2(f.y - e.y, f.x - e.x), d = Math.hypot(f.x - e.x, f.y - e.y); front = Math.max(front, d + f.long);
+        if (Math.abs(turnTo(a, beam())) > 0.3) return `a flame ${turnTo(a, beam())} rad beside the middle`;
+        if (d >= t.ev('fireReach')(e, a)) return `a flame ${d}px away, behind the wall`; if (!(f.k >= 0 && f.k <= 1)) return `k = ${f.k}`;
+        const over = d + f.long - t.ev('fireReach')(e, a); if (over > 1) return `the front of a flame is ${over}px past the reach or the wall`;
+        const wide = Math.abs(turnTo(a, beam())) + Math.asin(f.r / d) - 0.3; if (wide * d > 1) return `the side of a flame is ${wide * d}px outside the fan`;
+        for (let i = 0; i < 12 && f.r > SPARE; i++) { // round its outline, SPARE px inside it: long = half its length, r = half its width
+          const along = d + Math.cos(i * Math.PI / 6) * (f.long - SPARE), aside = Math.sin(i * Math.PI / 6) * (f.r - SPARE), b = a + Math.atan2(aside, along);
+          if (Math.hypot(along, aside) > t.ev('fireReach')(e, b)) return `the side of a flame (r ${f.r}, ${d}px away) is in or behind a wall`;
+        }
+      }
+      game.step(1);
+    }
+    if (frames < 100 || front < 320) return `${frames} frames, flames up to ${front}px`; if (puffs().length) return 'flames after the fire';
+  }
+  return '';
+});
+test('the flames start at its mouth, whichever way it looks', () => {
+  for (const [k, row] of SIDES) {
+    const s = breath(200), { game, t, e } = s; openGround(s); until(game, () => e.mode === 'lunge'); e.modeLeft = 0.9; e.lungeAng = e.face = k * Math.PI / 4;
+    const mouth = t.ev('bossMouth(enemies[0])'), off = turnTo(Math.atan2(mouth.y - e.y, mouth.x - e.x), e.face); if (Math.abs(off) > 0.6 /* its head is drawn lower than its middle when it looks up sideways: 0.56 there */) return `row ${row}: the mouth is ${off} rad beside where it looks`;
+    let near = 1e9; for (let i = 0; i < 30; i++) { t.ev('time += 1 / 60'); for (const f of t.ev('breathPuffs(enemies[0])')) near = Math.min(near, Math.hypot(f.x + f.dx - mouth.x, f.y + f.dy - mouth.y)); }
+    if (near > 25) return `row ${row}: the nearest flame starts ${near}px from its mouth`;
+  }
+  return '';
+});
+test('without 3D its hits and its fire are drawn as pictures', () => {
+  for (const [make, want] of [[() => pounce(100), 'meteors_hit'], [() => quake(100), 'meteors_hit'], [() => breath(200), 'flamethrower']]) {
+    const s = make(), { game, t, e } = s, seen = new Set(); openGround(s); strictScreen(t); t.ev('globalThis.__fx = []; globalThis.__big = 0; drawFx = (id, frame, x, y, size, ang, hit) => { __fx.push(hit ? id + "_hit" : id); if (id === "flamethrower") __big = Math.max(__big, size); return true; }');
+    until(game, () => { t.ev('draw()'); for (const id of t.ev('__fx.splice(0)')) seen.add(id); return e.mode === 'chase'; });
+    if (!seen.has(want)) return `no ${want}, only ${[...seen]}`;
+    if (t.ev('__big') > 72) return `a flame picture is ${t.ev('__big')}px wide, a ball only 56`; // 8px more on each side at most
+  }
+  return '';
+});
+test('it roars when it appears, and every skill has its sound once', () => {
+  const heard = t => t.ev('__heard.splice(0)').join(), listen = t => t.ev('globalThis.__heard = []; sfx = id => { __heard.push(id); }');
+  const v = load(); listen(v.t); v.game.seed(1); v.game.start('emberkit', 'volcano'); v.game.skipToWave(4); if (heard(v.t).split(',').filter(x => x === 'growl').length !== 1) return 'no growl when it appears';
+  for (const [make, want] of [[() => pounce(-300), 'meteors'], [() => breath(-200), 'flamethrower'], [() => quake(300), 'earthquake']]) { // far enough away, or moved away, so nothing hits you
+    const s = make(), { game, t, p, e } = s; openGround(s); listen(t); until(game, () => { p.dashLeft = 1; return e.mode === 'rest'; }); const got = heard(t); if (got !== want) return `heard ${got}, not ${want}`;
+  }
+  const { game, t, e } = cinder(120, 0); listen(t); game.step(1); if (heard(t) !== 'growl') return 'no growl at the warning';
+  Object.assign(e, { mode: 'chase', lungeCd: 9 }); halfHealth(e); game.step(1); return heard(t) === 'growl' ? '' : 'no growl at half health';
+});
+test('a hit flashes it white, and after half health it glows red', () => {
+  const look = (flash, raged) => { // how often the one-colour copy is drawn, and the colours of the glows
+    const s = cinder(120, 0), { t, e } = s; sheets(s); openGround(s); strictScreen(t); Object.assign(e, { flash, raged });
+    t.ev('globalThis.__copies = 0; globalThis.__glows = []; ctx.drawImage = img => { if (img === spare) __copies++; }; glowAt = (x, y, r, color) => { __glows.push(color); }; drawBoss(enemies[0])');
+    return [t.ev('__copies'), t.ev('__glows').length];
+  };
+  const got = [look(0, false), look(0.1, false), look(0, true), look(0.1, true)].join(' '); return got === '0,0 1,0 1,1 1,1' ? '' : got; // both: only the white copy, no red one over it
+});
+test('you still see yourself in its fire', () => {
+  for (const make of [() => pounce(100), () => quake(100), () => breath(200)]) {
+    const s = make(), { game, t, e } = s; openGround(s); strictScreen(t); until(game, () => e.attack === 'breath' ? e.mode === 'lunge' : e.mode === 'rest');
+    t.ev("globalThis.__order = []; drawPlayer = () => { __order.push('you'); }; fx3d.collect = () => true; fx3d.paint = (c, layer) => { __order.push(layer); }; draw()");
+    if (t.ev('__order').pop() !== 'you') return `${e.attack}: the 3D fire is painted over you`;
+  }
+  return '';
+});
+test('you are drawn in front of it when you stand in front of its feet', () => {
+  for (const [dy, front] of [[8, false], [12, true], [20, true]]) { // its feet are 25px below its middle, yours 16px below yours
+    const s = cinder(0, 0), { t, p, e } = s; openGround(s); strictScreen(t); p.y = e.y + dy;
+    t.ev('globalThis.__order = []; drawPlayer = () => { __order.push("you"); }; drawEnemy = () => { __order.push("boss"); }; draw()');
+    const got = t.ev('__order').slice(0, 2).join(' '); if (got !== (front ? 'boss you' : 'you boss')) return `${dy}px below its middle: ${got}`;
+  }
+  return '';
+});
 process.exit(results.every(Boolean) ? 0 : 1);

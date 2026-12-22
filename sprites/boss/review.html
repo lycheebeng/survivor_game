@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><title>Cindermane: art review</title>
+<style>
+  body { margin: 0; background: #14101a; color: #e9e0ea; font: 15px system-ui; text-align: center; }
+  h1 { font-size: 20px; margin: 14px 0 2px; } p { margin: 4px 0 10px; color: #b9aebd; }
+  canvas { display: block; margin: auto; max-width: 100%; cursor: crosshair; }
+  .row { margin: 10px 0; } button { font: inherit; color: inherit; background: #2b2233; border: 1px solid #55465f; border-radius: 6px; padding: 6px 12px; margin: 2px; cursor: pointer; }
+  button.on { background: #b4430f; border-color: #ffb52b; }
+</style>
+<h1>Cindermane, the Volcano boss (draft art, not in the game yet)</h1>
+<p id="say"></p>
+<canvas id="c" width="1120" height="620"></canvas>
+<div class="row" id="moves"></div>
+<div class="row" id="sizes">Size: </div>
+<script>
+// A viewer for the draft art. Nothing here is game code: the circles, cone and explosions are quick sketches of the 3 skills.
+const N = { idle: 6, stalk: 8, run: 6, crouch: 4, leap: 3, land: 3, inhale: 3, breath: 4, rage: 7 }, FPS = { idle: 7, stalk: 9, run: 14, crouch: 5, leap: 6, land: 5, inhale: 4, breath: 12, rage: 7 };
+const W = 192, H = 192, FOOT = 148, FIRE = ['#7a150f', '#b8260f', '#e64c10', '#ff8318', '#ffb52b', '#ffe066', '#fff8d0'];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), img = {}, load = (k, src) => { img[k] = new Image(); img[k].src = src; };
+for (const m in N) load(m, `cindermane_${m}.png`);
+load('floor', 'review_floor.jpg'); load('wizard', '../trainer_walk.png');
+let show = 'fight', size = 1.5, clock = 0;
+const mouse = { x: 780, y: 420 }, wiz = { x: 780, y: 420, walked: 0, row: 0, moving: false };
+const boss = { x: 360, y: 300, act: 'stalk', t: 0, next: 0, aim: 0 }; let bits = [], shake = 0;
+
+function button(box, text, pick, on) { const b = document.createElement('button'); b.textContent = text; b.onclick = () => { pick(); for (const o of box.querySelectorAll('button')) o.classList.toggle('on', o === b); }; if (on) b.className = 'on'; box.append(b); }
+const moves = document.getElementById('moves'), sizes = document.getElementById('sizes'), say = document.getElementById('say');
+const NAMES = { fight: 'Fight demo', idle: 'Idle', stalk: 'Stalk', run: 'Run', crouch: 'Fang 1: crouch', leap: 'Fang 2: leap', land: 'Fang 3: land', inhale: 'Breath 1: inhale', breath: 'Breath 2: fire', rage: 'Rage' };
+for (const k in NAMES) button(moves, NAMES[k], () => { show = k; clock = 0; }, k === 'fight');
+for (const s of [1.5, 1.75, 2]) button(sizes, s === 1.5 ? 'normal' : s === 2 ? 'huge' : 'bigger', () => size = s, s === 1.5);
+cv.onmousemove = e => { const r = cv.getBoundingClientRect(); mouse.x = (e.clientX - r.left) * cv.width / r.width; mouse.y = (e.clientY - r.top) * cv.height / r.height; };
+
+const TURN = { '2': [0, 0], '1': [1, 0], '0': [2, 0], '-1': [3, 0], '-2': [4, 0], '3': [1, 1], '4': [2, 1], '-4': [2, 1], '-3': [3, 1] }; // 5 drawn directions + 3 flipped
+function beast(m, f, angle, x, y, up = 0) {
+  const [row, flip] = TURN[Math.round(angle / (Math.PI / 4))], k = size;
+  ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); ctx.ellipse(x, y, 42 * k * (1 - up / 400), 15 * k * (1 - up / 400), 0, 0, 7); ctx.fill();
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.translate(Math.round(x), Math.round(y - up)); if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(img[m], f * W, row * H, W, H, -W / 2 * k, -FOOT * k, W * k, H * k); ctx.restore();
+}
+const frame = (m, t, loop = false) => { const f = Math.floor(t * FPS[m]); return loop ? f % N[m] : Math.min(N[m] - 1, f); };
+function burst(x, y, n, speed, life = 0.6) { for (let i = 0; i < n; i++) { const a = Math.random() * 7, v = speed * (0.3 + Math.random()); bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.6 - 40, life: life * (0.5 + Math.random() * 0.7), max: life, s: 5 + Math.random() * 9 }); } }
+function ring(x, y, r, k) { ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.62); ctx.fillStyle = 'rgba(230,60,20,.22)'; ctx.strokeStyle = '#ff8318'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = 'rgba(255,150,40,.35)'; ctx.beginPath(); ctx.arc(0, 0, r * Math.min(1, k), 0, 7); ctx.fill(); ctx.restore(); }
+
+const ORDER = ['stalk', 'fang', 'stalk', 'breathe', 'stalk', 'erupt'], TIME = { stalk: 2.2, fang: 2.5, breathe: 3.1, erupt: 2.4 };
+const TELL = { stalk: 'It stalks you, low and slow. Move your mouse: the wizard follows it.', fang: 'Volcanic Fang: it crouches, leaps at the circle and explodes. Then it needs a rest: your chance.', breathe: 'Ignis Breath: it breathes in, then sweeps a cone of fire. Run round its side.', erupt: 'Ignis Rage: it rears up, slams down, and the ground around it explodes. Get away.' };
+function fight(dt) {
+  const b = boss, dx = wiz.x - b.x, dy = wiz.y - b.y, d = Math.hypot(dx, dy) || 1, look = Math.atan2(dy, dx); b.t += dt; const t = b.t;
+  const once = (at, fn) => { if (t >= at && t - dt < at) fn(); };
+  say.textContent = TELL[b.act];
+  let pic;
+  if (b.act === 'stalk') { b.aim = look; const go = (d > 210 ? 62 : d < 170 ? -90 : 0) * size / 1.5 * dt; b.x = Math.max(120, Math.min(1000, b.x + dx / d * go)); b.y = Math.max(200, Math.min(560, b.y + dy / d * go)); pic = ['stalk', frame('stalk', t, true), 0]; }
+  if (b.act === 'fang') {
+    if (t < 0.6) { b.aim = look; b.from = [b.x, b.y]; const far = Math.min(d, 330); b.to = [b.x + dx / d * far, b.y + dy / d * far]; }
+    if (t < 1.3) ring(...b.to, 95, t / 1.3);
+    if (t < 0.9) pic = ['crouch', frame('crouch', t), 0];
+    else if (t < 1.3) { const k = (t - 0.9) / 0.4; b.x = b.from[0] + (b.to[0] - b.from[0]) * k; b.y = b.from[1] + (b.to[1] - b.from[1]) * k; pic = ['leap', Math.min(2, Math.floor(k * 3)), Math.sin(k * Math.PI) * 70]; }
+    else { once(1.3, () => { burst(b.x, b.y, 90, 260); shake = 9; }); pic = ['land', t < 1.5 ? 0 : t < 1.9 ? 1 : 2, 0]; }
+  }
+  if (b.act === 'breathe') {
+    if (t < 0.8) { b.aim = look; b.mid = look; }
+    const k = Math.max(0, Math.min(1, (t - 1.1) / 1.8)), a = b.mid + (-0.6 + 1.2 * k); b.aim = t < 1.1 ? b.mid : Math.atan2(Math.sin(a), Math.cos(a));
+    if (t < 1.1) { ctx.save(); ctx.translate(b.x, b.y - 20); ctx.fillStyle = `rgba(230,60,20,${0.1 + 0.25 * t})`; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 330, b.mid - 0.9, b.mid + 0.9); ctx.fill(); ctx.restore(); pic = ['inhale', frame('inhale', t), 0]; }
+    else { pic = ['breath', frame('breath', t, true), 0]; if (t < 2.9) for (let i = 0; i < 6; i++) { const q = b.aim + (Math.random() - 0.5) * 0.5, v = 380 + Math.random() * 160; bits.push({ x: b.x + Math.cos(b.aim) * 80 * size / 1.5, y: b.y - 45 * size / 1.5 + Math.sin(b.aim) * 45 * size / 1.5, vx: Math.cos(q) * v, vy: Math.sin(q) * v, life: 0.6, max: 0.6, s: 7 + Math.random() * 10, grow: 26 }); } }
+  }
+  if (b.act === 'erupt') {
+    if (t < 1.15) { b.aim = look; ring(b.x, b.y, 190, t / 1.15); }
+    once(1.15, () => { for (let i = 0; i < 16; i++) { const a = i / 16 * 6.283, r = 60 + (i % 3) * 55; burst(b.x + Math.cos(a) * r, b.y + Math.sin(a) * r * 0.62, 14, 120, 0.8); } shake = 14; });
+    pic = ['rage', t < 0.25 ? 0 : t < 0.4 ? 1 : t < 0.55 ? 2 : t < 1.15 ? 3 : t < 1.45 ? 4 : 5 + Math.floor(t * 8) % 2, 0];
+  }
+  if (t > TIME[b.act]) { b.next = (b.next + 1) % ORDER.length; b.act = ORDER[b.next]; b.t = 0; }
+  return () => beast(pic[0], pic[1], b.aim, b.x, b.y, pic[2]);
+}
+function wizard(dt) {
+  const dx = mouse.x - wiz.x, dy = mouse.y - wiz.y, d = Math.hypot(dx, dy); wiz.moving = d > 6;
+  if (wiz.moving) { const v = Math.min(d, 190 * dt); wiz.x += dx / d * v; wiz.y += dy / d * v; wiz.walked += v; wiz.row = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 0 : 2); }
+  return () => { ctx.imageSmoothingEnabled = false; ctx.drawImage(img.wizard, (wiz.moving ? Math.floor(wiz.walked / 14) % 8 : 0) * 48, wiz.row * 48, 48, 48, Math.round(wiz.x - 24), Math.round(wiz.y - 44), 48, 48); };
+}
+function draw(dt) {
+  clock += dt; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+  if (shake > 0) { ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake); shake -= 30 * dt; }
+  ctx.drawImage(img.floor, 0, 0, cv.width, cv.height);
+  if (show === 'fight') { const b = fight(dt), w = wizard(dt); if (boss.y > wiz.y) { w(); b(); } else { b(); w(); } }
+  else { // the same move seen from all 8 sides; one-time moves pause on their last picture, then start again
+    say.textContent = NAMES[show] + ', from all 8 directions'; bits = [];
+    const loop = ['idle', 'stalk', 'run', 'breath'].includes(show), t = loop ? clock : clock % (N[show] / FPS[show] + 0.7);
+    [-3, -2, -1, 0, 1, 2, 3, 4].forEach((s, i) => { const a = s * Math.PI / 4; beast(show, frame(show, t, loop), a, 150 + (i % 4) * 273, 250 + Math.floor(i / 4) * 290); });
+  }
+  for (const p of bits) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 1 - 1.5 * dt; p.vy *= 1 - 1.5 * dt; const k = Math.max(0, p.life / p.max), s = Math.round((p.s + (p.grow || 0) * (1 - k)) * (0.4 + 0.6 * k)); ctx.fillStyle = FIRE[Math.min(6, Math.floor(k * 7))]; ctx.fillRect(Math.round(p.x - s / 2), Math.round(p.y - s / 2), s, s); }
+  bits = bits.filter(p => p.life > 0);
+}
+let last = 0; const go = now => { draw(Math.min(0.05, (now - last) / 1000)); last = now; requestAnimationFrame(go); };
+const ready = Promise.all(Object.values(img).map(i => i.decode())).then(() => requestAnimationFrame(go), e => { say.textContent = 'A picture is missing: ' + e.message; });
+</script>
+</html>

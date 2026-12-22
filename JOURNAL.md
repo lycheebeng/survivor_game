@@ -2,6 +2,26 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-23: Cindermane is the Volcano's boss
+- **What** (`index.html`): a boss that stalks you and never uses the same skill twice in a row (`BOSSES` `:882`, `attackStep` `:1016`). Each warning shows the true size of the hit (`:1843`, `:1847`).
+  - **Ember Pounce:** a circle follows you, then stops; it lands there (`:964`).
+  - **Furnace Breath:** a fan of fire that sweeps across from its bright side, so run away from that side (`:994`). One breath hits you at most 3 times (`:1036`). It could hit 4 times before, if water slowed the boss or you moved along with the fire. After the third hit the fire goes on burning but can't hurt you, on purpose.
+  - **Cinder Quake:** a big circle round it (`:974`), only after half health, when it roars and its fire turns red (`:1020`). It starts from up to 240 px away, not 150 as first planned (`:885`): the boss walks about 235 px behind you, so you rarely saw it.
+  - Also fixed: a boss pushed into the bottom right corner froze the game (`:329`).
+- **Why:** the old boss only charged. This one is a fight you can read and learn. The other maps keep their giant.
+- **Checked:** arena tests 57/57, combat tests 83/83, `node tools/sim.js 5 1` 3/5 won, pictures without page errors.
+- **Balance:** the test bot now dodges the three skills (`tools/sim.js:95`). In 20 Volcano runs it reached the boss 11 times and won all 11, as with the old boss. It met 5 quakes; one hit it, for 66 HP.
+- **Not known:** how hard it is for a person (the bot reacts faster), whether the breath runs smoothly, and how it sounds.
+- **Skills:** writing-plans and subagent-driven-development (you asked for them), test-driven-development (tests first), stylized-3d-vfx (the fire), verify (after the change).
+
+## 2026-12-22: Draft art for a new Volcano boss, "Cindermane" (not in the game yet)
+- **What:** a horned fire lion, 9 moves in 8 directions. Double-click `sprites/boss/review.html` to watch it stalk and try its 3 skills. `index.html` is unchanged.
+- **How:** `tools/make_boss.js` builds the beast from hundreds of balls, photographs it from 5 sides (3 more are flipped) and shrinks it to pixels. `MOVES` lists each move's frames and speed. The art is original: only the idea (a horned fire beast) comes from Blazehowl.
+- **Why a 3D model:** every direction and move shows the same animal, and changing the horns or mane once redraws all the pictures.
+- **Checked:** all sheets have real transparency and 24 colours or fewer; seen inside the real Volcano map and on the review page in hidden Edge, no errors.
+- **Next:** the owner reviews the look, then a short design doc for the fight.
+- **Skills:** create-game-assets (making a set of sprites).
+
 ## 2026-12-22: Fixed: the game froze when an earth monster slammed
 - **What was wrong:** the slam's ring lasts 0.35 s, but the drawing code took every ring to last 0.25 s. The first frame got a negative size, the browser threw an error, and the game loop stopped for good. It looked like a hang on death because the slam often lands the last hit.
 - **Fix** (`index.html`): a ring uses its own length (`:1329`), and the loop asks for the next frame before it does anything else, so one bad drawing can't stop the game (`:1991`).
