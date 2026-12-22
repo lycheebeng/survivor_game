@@ -1,6 +1,7 @@
 // Headless play-tester: runs the real game code from index.html with no screen, and a bot that plays
 // with the real controls (arrow keys, Q dash, W/E/R skills, number keys in popups). Not invincible.
 // It steps out of the way of shots, leaps, swoops, slams and fires it can see, and dashes through rings.
+// It walks out of the three skills of the Volcano boss, Cindermane, once their warning has locked.
 // In the Volcano it dashes out of lava, and runs to the open gate when the stage timer ends.
 // Usage: node tools/sim.js [runs=5] [seed=1]
 // Prints one line per run, then a summary. Exit code 1 if a run crashes, a self-check fails, or runs aren't repeatable.
@@ -93,7 +94,33 @@ function playRun(env, starter, seed) {
   }
   function dodge(player, s, wx, wy) { // when an attack is coming: the best of the 8 directions (or standing still) for the next 0.6s, or null if nothing threatens
     // It uses only what is drawn on the screen. (wx, wy) is where it would walk anyway, and decides between equally safe ways.
-    const dangers = []; // each says whether a spot is hit t seconds from now
+    const dangers = []; // each says whether a spot is hit t seconds from now: true or false, or for a big area how bad it is, from 0 (safe) to 1
+    // Big areas take longer than 0.6s to leave, so deeper inside must be worse, or every way would look the same. left = px still to walk to get out, of at most `size`
+    const deep = (left, size) => left > 0 ? 0.3 + 0.7 * Math.min(1, left / size) : 0; // the rim counts too: it is hit as hard as the middle
+    const soon = player.speed * 0.6; // how far it walks in that time
+    const bossDanger = (e, far) => { // the giants of the other maps have no row in BOSSES: it doesn't dodge their charge
+      const L = game.BOSSES[s.map]?.skills[e.attack]; if (!L || e.mode === 'windup' && e.attack !== 'quake' && e.modeLeft > L.lock) return; // not locked yet: it can't know where this goes
+      if (e.attack !== 'breath') { // a circle: where the pounce lands, or round the boss
+        const c = e.attack === 'pounce' ? { x: e.tx, y: e.ty } : { x: e.x, y: e.y }, r = L.r + player.r + 6;
+        if (Math.hypot(c.x - player.x, c.y - player.y) < r + soon) dangers.push((x, y) => deep(r - Math.hypot(x - c.x, y - c.y), r));
+        return;
+      }
+      if (far > L.reach + player.r + 12 + soon) return;
+      // The fan: angles count from its middle, the way the fire turns. It burns from -end to end; `back` is the back edge of the fire, and behind that is safe.
+      const end = L.sweep / 2 + L.half, back = e.mode === 'lunge' ? L.sweep * (1 - e.modeLeft / L.time) - end : -end;
+      const turn = (x, y) => { const a = (Math.atan2(y - e.y, x - e.x) - e.lungeAng) * e.side; return Math.atan2(Math.sin(a), Math.cos(a)); };
+      const width = d => Math.asin(Math.min(1, (player.r + 6) / d)); // half of the player, as an angle
+      const toEdge = (x, y, d) => game.fireReach(e, Math.atan2(y - e.y, x - e.x)) + player.r + 12 - d; // px to the end of the fire (walls stop it), and a few more: aiming a skill takes a step back in
+      // How long until the fire is at the player? 0 = in it: the shortest way is out behind it. Otherwise run ahead of it, or back off if there is time for that.
+      const comes = Math.max(0, (e.mode === 'windup' ? e.modeLeft : 0) + (turn(player.x, player.y) - width(far) - back - 2 * L.half) * L.time / L.sweep);
+      const backOff = !comes || toEdge(player.x, player.y, far) < player.speed * comes;
+      dangers.push((x, y) => {
+        const d = Math.hypot(x - e.x, y - e.y), a = turn(x, y), me = width(d);
+        if (a < back - me || a > end + me) return 0;
+        const round = (comes ? end + me - a : a - back + me) * d, out = toEdge(x, y, d);
+        return out <= 0 ? 0 : deep(backOff ? Math.min(round, out) : round, 200);
+      });
+    };
     for (const h of s.hazards) {
       const rx = h.x - player.x, ry = h.y - player.y, gap = Math.hypot(rx, ry) - h.r;
       if (h.kind === 'fire') { if (gap < 60) dangers.push((x, y) => Math.hypot(x - h.x, y - h.y) < h.r + player.r + 4); }
@@ -101,20 +128,22 @@ function playRun(env, starter, seed) {
     }
     for (const b of s.foeShots) if (Math.hypot(b.x - player.x, b.y - player.y) < 200) dangers.push((x, y, t) => Math.hypot(b.x + b.vx * t - x, b.y + b.vy * t - y) < b.r + player.r + 6);
     for (const e of s.enemies) {
-      if (e.boss || e.mode !== 'windup' && e.mode !== 'lunge') continue;
-      const L = game.ATTACKS[e.attack], far = Math.hypot(e.x - player.x, e.y - player.y);
+      if (e.mode !== 'windup' && e.mode !== 'lunge') continue;
+      const far = Math.hypot(e.x - player.x, e.y - player.y);
+      if (e.boss) { bossDanger(e, far); continue; }
+      const L = game.ATTACKS[e.attack];
       if (e.attack === 'slam') { const r = L.r * (e.mini ? game.MINI.reach : 1) + player.r + 6; if (far < r) dangers.push((x, y, t) => t >= Math.min(e.modeLeft, 0.5) && Math.hypot(x - e.x, y - e.y) < r); }
       else if (L.time && (e.mode === 'lunge' || e.modeLeft <= L.windup * 0.4)) { // its aim is locked: keep out of the lane
         const ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), len = L.speed * L.time + e.r;
         if (far < len + 40) dangers.push((x, y) => { const along = (x - e.x) * ux + (y - e.y) * uy; return along > -e.r && along < len && Math.abs((y - e.y) * ux - (x - e.x) * uy) < e.r + player.r + 4; });
       }
     }
-    const near = s.enemies.filter(e => Math.hypot(e.x - player.x, e.y - player.y) < player.speed * 0.65 + e.r + player.r + 6); // the others are out of reach
+    const near = s.enemies.filter(e => Math.hypot(e.x - player.x, e.y - player.y) < player.speed * 0.65 + e.r + player.r + 6 && !(e.boss && e.mode === 'lunge' && e.attack === 'pounce')); // the others are out of reach, or fly over you
     const cost = (dx, dy, enough) => { // stops counting at `enough`: that way has lost already
       let c = 0;
       for (let t = 0.1; t < 0.65; t += 0.1) {
         const x = player.x + dx * player.speed * t, y = player.y + dy * player.speed * t;
-        for (const hit of dangers) if (hit(x, y, t)) c += 2;
+        for (const hit of dangers) c += 2 * hit(x, y, t); // true counts as 1, false as 0
         for (const e of near) if (Math.hypot(e.x - x, e.y - y) < e.r + player.r + 6) c += 2; // no walking into another one
         if (game.solidAt(x, y) || lava && game.inLava(x, y)) c += 3;
         if (c >= enough) return c;

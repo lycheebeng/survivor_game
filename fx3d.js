@@ -139,6 +139,14 @@ const fx3d = (() => {
   function chunks(ink, x, y, n, R, r, k, s) { // rocks thrown up and out, landing at R
     for (let i = 0; i < n; i++) { const a = i / n * TAU + s, d = R * (0.5 + 0.5 * ((i * 7 + 3) % 5) / 4) * out(k); rock(ink, x + Math.cos(a) * d, y + Math.sin(a) * d * TILT, r * (1 - k * k) * (0.7 + (i % 3) * 0.25), { z: Math.sin(k * Math.PI) * R * 0.6, seed: s + i, tumble: k * 9 + i }); }
   }
+  function burst(e, n, d, k, H) { // n tongues of fire, H high, break out of the ground in a circle d away, each with a glowing stone tooth in it
+    const h = Math.sin(k * Math.PI); if (h < 0.02) return;
+    for (let i = 0; i < n; i++) {
+      const a = i / n * TAU + e.s, x = e.x + Math.cos(a) * d, y = e.y + Math.sin(a) * d;
+      tube('fire', x, y, 22, 5, H * h, melt(k, 0.5) - 0.22, { seed: e.s + i, wrap: [1.2, 2.5, 3, 7], top: 0.3 });
+      spike('magma', x, y, 11, H * 0.55 * h, { P: [0.6, 0, 0, 0], turn: a, seed: i, cut: 0.12 });
+    }
+  }
   function boom(ink, x, y, R, k, s) { // the video's explosion: a ball swells, strips tear open, a ring runs along the floor
     const g = out(Math.min(1, k * 1.6));
     dome(ink, x, y, R * 0.78 * g, 0.02 + 1.05 * Math.min(1, k * 1.15), { seed: s, base: 0.05 });
@@ -231,6 +239,27 @@ const fx3d = (() => {
       for (let i = 0; i < 6; i++) { const h = (i / 6 + e.t * 0.25) % 1, a = i * 2.4 + e.t * 6, r = R * (0.3 + 0.75 * h); rock('rock', e.x + Math.cos(a) * r, e.y + Math.sin(a) * r * TILT, 6 * (1 - h * 0.4), { z: h * 130, seed: i, tumble: e.t * 8 + i, back: Math.sin(a) < 0 }); }
       light('air', e.x, e.y, R * 1.6, 0.4);
     },
+    // Cindermane, the Volcano boss. Its circles are drawn as wide as they are high, because that is the ground they hit
+    pounce_hit(e) {
+      const R = e.R, wide = R * (0.35 + 0.65 * out(Math.min(1, e.k * 2)));
+      boom('fire', e.x, e.y, R * 0.9, e.k, e.s);
+      burst(e, 10, R * 0.8, Math.min(1, e.k * 1.15), 90);
+      ring('fire', e.x, e.y, 0, 0.8, melt(e.k, 0.35), { size: [wide, wide / TILT, 1], seed: e.s + 8, wrap: [2, 1.5, 1, 2] });
+      chunks('magma', e.x, e.y, 9, R, 12, e.k, e.s); light('fire', e.x, e.y, R * 2.6, 0.5 * (1 - e.k));
+    },
+    breath(e) { // one ball of its fire, with a tail of flame streaming out behind it
+      const r = e.r, own = { seed: e.s, noShade: true, back: e.s % 2 < 1 }; // half of them behind the characters, so you stand inside the fire
+      ball('fire', e.x, e.y, r, 0.12 + 0.3 * e.k * e.k, { ...own, lying: true, turn: e.a, size: [r, r * 0.6, e.long], wrap: [1.3, 3, 1.5, 4] }); // half its width, height and length: flat, because height is drawn as further up the screen
+      tail('fire', e.x, e.y, 0, e.a, r * 0.8, 40 + 50 * e.k, 0.35 + 0.3 * e.k, own);
+      if (e.s % 4 < 1) light('fire', e.x, e.y, r * 4, 0.3);
+    },
+    quake_hit(e) { // a ring of fire runs out to the edge, and 16 bursts of fire and magma break out of the ground, the inner ones first
+      const R = e.R, wide = R * out(Math.min(1, e.k * 1.8)), circle = r => [r, r / TILT, 1];
+      ring('fire', e.x, e.y, 0, 0.82, melt(e.k, 0.4), { size: circle(wide), seed: e.s, wrap: [2, 1.5, 1, 1] });
+      ring('fire', e.x, e.y, 0, 0.35, 0.5 + 0.55 * e.k, { size: circle(wide * 0.95), seed: e.s + 4, wrap: [1.6, 3, 1, 2] });
+      burst(e, 6, R * 0.45, Math.min(1, e.k * 1.4), 95); burst(e, 10, R * 0.86, Math.min(1, Math.max(0, e.k - 0.1) * 1.25), 120);
+      chunks('magma', e.x, e.y, 10, R * 0.9, 12, e.k, e.s); light('fire', e.x, e.y, R * 1.5, 0.8 * (1 - e.k));
+    },
     frozen(e) { for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + 0.5; spike('ice', e.x + Math.cos(a) * e.R, e.y + Math.sin(a) * e.R * TILT, e.R * 0.32, e.R * (0.9 + (i % 3) * 0.35), { P: [0.5, 0, 0, 0], turn: a, seed: i, back: Math.sin(a) < 0 }); } },
   };
 
@@ -242,6 +271,7 @@ const fx3d = (() => {
     for (const z of world.zones) if (LOOKS[z.fx]) { const t = (z.max || z.life) - z.life; LOOKS[z.fx]({ x: z.x, y: z.y, t, R: z.r, g: 0.15 + 0.85 * out(Math.min(1, t / 0.35)), end: 0.7 * Math.max(0, 1 - z.life / 0.45), s: 0 }); }
     for (const p of world.shots) if (LOOKS[p.style.fx] && seen(p, cam, 120)) LOOKS[p.style.fx]({ x: p.x, y: p.y, a: Math.atan2(p.vy, p.vx), t: p.max - p.life, k: 1 - p.life / p.max, s: seedOf(p) });
     for (const f of world.effects) { const id = f.hit ? f.fx + '_hit' : f.fx; if (!LOOKS[id] || !seen(f, cam, f.size + 200)) continue; const t = f.max - f.life; LOOKS[id]({ x: f.x + (f.vx || 0) * t, y: f.y + (f.vy || 0) * t, a: f.ang || 0, t, k: Math.min(1, t / f.max), R: f.size / 2, s: seedOf(f) }); }
+    for (const p of world.puffs || []) if (seen(p, cam, 120)) LOOKS.breath({ ...p, x: p.x + p.dx, y: p.y + p.dy }); // Cindermane's fire, from its mouth
     for (const e of world.enemies) if (e.icy && seen(e, cam, 60)) LOOKS.frozen({ x: e.x, y: e.y + e.r * 0.6, R: e.r + 4 });
     if (world.calm) for (const l of lights) l.a *= 0.4; // the K switch: softer light
     return true;
