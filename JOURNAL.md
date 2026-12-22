@@ -2,6 +2,44 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: The 3D effects saved as a skill
+- **What:** a personal skill, `stylized-3d-vfx`, in `C:/Users/<you>/.claude/skills/`. It holds the recipe, the mistakes to avoid, a copy of `fx3d.js`, and `demo.html` (double-click to see every effect).
+- **Why:** to reuse this look in future games. It is a copy, so later changes to this game's `fx3d.js` don't reach it by themselves.
+- **Skills:** writing-skills (the request to save it as a skill), claude-in-chrome (checking the demo page).
+
+## 2026-12-22: 3D skill effects
+- **What:**
+  - All 18 skills are now live 3D shapes with moving streaks, bright edges, dark insides and glow. New file `fx3d.js`; one row per skill in `LOOKS` (`fx3d.js:151`), colours in `INK` (`:7`).
+  - Drawn in two halves, behind and in front of the characters, so you stand inside a cyclone (`index.html:1045`, `:1086`). Skills also light the floor.
+  - Hit effects stay on screen a little longer. Damage and hit areas are the same.
+  - If the game runs slowly, the 3D is drawn less sharp by itself (`fx3d.js:261`). Without WebGL, the old flat sprites are used.
+- **Why:** the skills looked too simple and 2D next to the owner's reference video. The video uses Blender; this uses the same ideas, drawn live in the browser.
+- **Checked:** combat tests 10/10 (new: every skill has a look), arena tests 4/4, `node tools/sim.js 5 1` 4/5 won, no browser errors. Mostly 60 pictures a second with 3 to 5 big skills at once, with short dips.
+- **Still open:** in 24 more bot runs, 17 won. One Mountain run timed out (`node tools/sim.js 12 100`, run 10, seed 109).
+- **Skills:** game-visuals (the new look), verify (after the change), claude-in-chrome (browser check).
+
+## 2026-12-22: The trainer is a wizard
+- **What:**
+  - He holds an open spellbook (`drawBook` `index.html:1319`). Attacks start at the book (`handPos` `:574`); it glows in the element's colour and turns a page.
+  - One orb per element circles him and swells when that element attacks (`orbAt` `:1302`, `drawOrbs` `:1307`). Looks only, no damage.
+  - Lighter basic shots: small twinkling stars with a thin tail (`drawMagic` `:1334`), no recoil, push 25 (was 70), soft chimes for `bolt` and `hit` (`tools/make_sfx.js`). Damage is the same; earth shots fly faster (340, was 260).
+  - `CLASSES` table (`:74`): what makes an occupation different. A fighter, assassin or shooter starts as a new row there.
+- **Why:** the owner wants a wizard who casts from a book, lighter shots, the orbs back, and more occupations later.
+- **Checked:** combat tests 9/9, arena tests 4/4, `node tools/sim.js 5 1` 4/5 won, no browser errors. Over 36 more bot runs: Volcano 6 of 14 won, open maps 21 of 22 (1 timeout).
+- **Skills:** verify (after the change), claude-in-chrome (browser check).
+
+## 2026-12-22: Intense combat, new look, smaller Volcano
+- **What:**
+  - Circling creatures removed. Every shot now leaves the trainer's hand (`handPos` `index.html:567`, auto-fire `:849`).
+  - Enemies stop, show a red lane, then leap (`LUNGE` `:722`, `lungeStep` `:726`). Shots push them back; a strong push cancels the leap.
+  - Impact: freeze, shake, death bursts (`deathLook` `:959`), 5 new sounds. **K** turns shake and flashes off.
+  - Darker glowing look (`draw` `:981`, `drawDarkness` `:1099`), camera closer (`zoomFor` `:450`), 8 new monster sprites from `tools/make_monsters.js`.
+  - Volcano is 50×34 tiles (was 75×50): centre crater, 4 lava rivers, 4 bridges (`maps/volcano.js`). Enemies walk around obstacles (`flowField` `:283`).
+- **Why:** the game felt childish; fights should feel real and intense.
+- **Checked:** combat tests 8/8, arena tests 4/4, `node tools/sim.js 5 1` 3/5 won, no browser errors.
+- **Balance, still open:** over 72 bot runs, Volcano 9 of 16 won, open maps 55 of 56. Open maps are too easy because you can run forever; faster leaps and more spawns didn't fix it. Making them arenas should.
+- **Skills:** brainstorming (the feature request), writing-plans (after the design was agreed), game-feel (impact), level-design (the map), claude-in-chrome (browser check), verify (after the change).
+
 ## 2026-12-22: Project on GitHub
 - **What:**
   - The folder is now a git repo, pushed to https://github.com/lycheebeng/survivor_game (branch `main`, public).

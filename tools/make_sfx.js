@@ -31,6 +31,11 @@ const S = {
   lightning:     [{wave:'square', f0:1800, f1:200, dur:.08, vol:.1}, {wave:'noise', filter:'hp', c0:3000, c1:3000, dur:.25, vol:.25, crackle:.5}, {wave:'noise', filter:'lp', c0:300, c1:100, dur:.45, vol:.3, at:.05}],
   dash:          [{wave:'noise', filter:'bp', c0:600, c1:2000, dur:.15, vol:.2, atk:.02}],
   levelup:       [523, 659, 784, 1046].map((f, i) => ({wave:'tri', f0:f, f1:f, dur:.12, vol:.15, at:i*.08})),
+  bolt:          [{wave:'sine', f0:620, f1:1050, dur:.1, vol:.14, atk:.01}, {wave:'noise', filter:'hp', c0:5000, c1:7000, dur:.08, vol:.05, atk:.02}],
+  hit:           [{wave:'sine', f0:1320, f1:1250, dur:.09, vol:.12}, {wave:'sine', f0:1980, f1:1900, dur:.12, vol:.06, at:.02}, {wave:'noise', filter:'bp', c0:2500, c1:1500, dur:.04, vol:.12}],
+  kill:          [{wave:'noise', filter:'lp', c0:1800, c1:120, dur:.22, vol:.4, crackle:.7}, {wave:'sine', f0:130, f1:38, dur:.2, vol:.45}],
+  hurt:          [{wave:'saw', f0:190, f1:70, dur:.18, vol:.18}, {wave:'noise', filter:'lp', c0:1200, c1:150, dur:.2, vol:.4}],
+  growl:         [{wave:'saw', f0:75, f1:48, dur:.8, vol:.3, atk:.15}, {wave:'noise', filter:'lp', c0:380, c1:160, dur:.8, vol:.4, atk:.15, wob:18}],
   wavestart:     [{wave:'tri', f0:392, f1:392, dur:.25, vol:.15}, {wave:'tri', f0:523, f1:523, dur:.35, vol:.15, at:.2}],
 };
 function render(layers) {
