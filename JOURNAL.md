@@ -2,6 +2,29 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: Fixed: the game froze when an earth monster slammed
+- **What was wrong:** the slam's ring lasts 0.35 s, but the drawing code took every ring to last 0.25 s. The first frame got a negative size, the browser threw an error, and the game loop stopped for good. It looked like a hang on death because the slam often lands the last hit.
+- **Fix** (`index.html`): a ring uses its own length (`:1329`), and the loop asks for the next frame before it does anything else, so one bad drawing can't stop the game (`:1991`).
+- **Why the seeded runs missed it:** the bot plays without a screen, so the drawing code never ran there.
+- **New tests** (`tools/combat_tests.js`): `strictScreen` `:26` refuses negative sizes like a real browser; every attack and a death are now drawn frame by frame (`:268`), and a bad drawing must not stop the loop (`:281`). Both failed before the fix.
+- **Checked:** arena 57/57, combat 36/36, `node tools/sim.js 5 1` 3/5 won, and 27 deaths on 4 maps in hidden Edge (11 crashed before, 0 now).
+- **Skills:** systematic-debugging (the owner reported a hang), test-driven-development (tests first).
+
+## 2026-12-22: Monsters attack in their own way (slice 6, first job)
+- **What** (all in `index.html`):
+  - Each element attacks differently: fire leaps in packs, water stands back and spits, air circles and swoops past, earth is slow and slams the ground (`ATTACKS` `:861`, `attackStep` `:948`). Each shows a warning first (`drawWarning` `:1747`, `drawMouth` `:1780`).
+  - Evolved monsters add an extra: a fire trail, 3 shots, a gust that throws you, a ring you must dash through. The Volcano has only normal monsters (`STAGE_EVOLVED` `:191`); the endless maps mix in evolved ones from wave 3.
+  - At most 6 monsters shoot, swoop or slam at once (`MAX_ATTACKERS` `:877`).
+  - Level-up cards give half of what the shop sells (`CARD_SHARE` `:201`).
+  - To balance that: less monster HP on the Volcano (`STAGE_HP` `:192`), more pay per kill in stages 2 and 3 (`STAGE_PAY` `:193`), and monster damage that grows slower on the endless maps (`HIT_GROWS` `:871`).
+- **Why:** the owner found the monsters' attacks and movement too simple and too alike, and the cards too strong next to the shop.
+- **Test bot** (`tools/sim.js`): it now steps away from attacks it can see. Without that it lost nearly every game.
+- **Checked:** arena tests 57/57, combat tests 34/34, `node tools/sim.js 5 1` 3/5 won (run 1 lost on Mountain, run 4 on the Volcano), pictures of every attack.
+- **Balance** (bot wins, before -> now): Volcano with random cards 10 -> 12 of 20, picking attack cards 17 -> 14 of 20; Cloud 12 -> 12, Sea 10 -> 11, Mountain 10 -> 7 of 12.
+- **Still open:** Mountain is harder than it was, until it becomes an arena.
+- **Review:** a fresh reviewer found that the evolved earth monster's ring hit you just after you correctly left the red circle. A dashed line now shows how far the ring runs (`:1753`).
+- **Skills:** brainstorming and writing-plans (design and plan first), executing-plans and test-driven-development (building it), verify (after the change), requesting-code-review (one fresh reviewer at the end).
+
 ## 2026-12-22: Lighter browser checks
 - **What:** new `tools/look.js` takes pictures of the game in a hidden Edge window at low priority, drawing only the frames asked for. `CLAUDE.md` (the "Verify" line) now says to use it instead of Chrome. No game code changed.
 - **Why:** testing in Chrome made the PC lag. The browser runs on the weaker Intel graphics chip, and the tests drew hundreds of full-size frames.

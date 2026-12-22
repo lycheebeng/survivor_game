@@ -5,7 +5,7 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const mapFiles = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => fs.readFileSync(path.join(root, m[1]), 'utf8'));
-const peek = '\n;globalThis.__t = { lavaLean, enterRoom, xpNeeded, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
+const peek = '\n;globalThis.__t = { UPGRADES, WARES, COINS, pickSpawnSpecies, lavaLean, enterRoom, xpNeeded, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
 
 function load({ W = 800, H = 600, maps = true } = {}) {
   const noop = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
@@ -148,13 +148,33 @@ test('a level-up on the same frame as the gate does not lose the pick or the nex
   game.step(1); if (game.peek().exit === e || s.player.level !== 2) return 'not the same frame'; const picks = walkBackstage(game);
   return game.peek().wave === 2 && picks === 8 && s.player.level === 4 ? '' : `${game.peek().state}, ${picks} picks`;
 });
-test('mini-bosses: one in stages 1 and 2, two in stage 3, none with the boss; evolved and tough', () => {
+test('mini-bosses: one in stages 1 and 2, two in stage 3, none with the boss; normal species, but tough', () => {
   for (const [n, want] of [[1, 1], [2, 1], [3, 2], [4, 0]]) {
     const { game } = stage(n), seen = new Set(); let at = 0;
-    run(game, 119, s => { for (const e of s.enemies) if (e.mini && !seen.has(e)) { seen.add(e); at = at || s.waveTime; } });
+    run(game, 119, s => { for (const e of s.enemies) if (e.mini && !seen.has(e)) { seen.add(e); e.freshHp = game.SPECIES.emberkit.hp * (1 + s.time / 90); at = at || s.waveTime; } });
     if (seen.size !== want) return `stage ${n}: ${seen.size} mini-bosses`;
     if (n < 3 && Math.abs(at - 60) > 1) return `stage ${n}: arrived at ${at}`;
-    for (const e of seen) if (game.SPECIES[e.id].evolvesTo || e.boss || e.maxHp < game.SPECIES[e.id].hp * 3) return `stage ${n}: a weak mini-boss`;
+    for (const e of seen) if (!game.SPECIES[e.id].evolvesTo) return `stage ${n}: an evolved mini-boss`; else if (e.boss || e.maxHp < e.freshHp * 5) return `stage ${n}: a weak mini-boss`;
+  }
+  return '';
+});
+test('the Volcano sends only normal monsters, in every stage and with the boss', () => {
+  for (const n of [1, 2, 3, 4]) {
+    const { game, t } = stage(n);
+    for (let i = 0; i < 200; i++) t.spawnEnemy(t.pickSpawnSpecies());
+    const bad = t.enemies().filter(e => !e.boss && !game.SPECIES[e.id].evolvesTo).length;
+    if (bad) return `stage ${n}: ${bad} evolved`;
+  }
+  return '';
+});
+test('a level-up card gives half of what the shop gives', () => {
+  const { game, t } = stage(), { player: p, stats } = game.peek(), by = (list, name) => list.find(u => u.name === name);
+  const change = (use, read) => { Object.assign(stats, { power: 1, haste: 1 }); Object.assign(p, { speed: 100, hp: 50, maxHp: 100 }); const a = read(); use(); return read() - a; };
+  for (const [card, ware, read, scale] of [['Power', 'Attack', () => stats.power, 100], ['Haste', 'Cooldown', () => stats.haste, 100], ['Swift Feet', 'Speed', () => p.speed, 1],
+    ['Vitality', 'Max HP', () => p.maxHp, 1], ['Vitality', 'Max HP', () => p.hp, 1]]) {
+    const c = by(t.UPGRADES, card), w = by(t.WARES, ware), got = change(c.apply, read) * scale, shop = change(w.buy, read) * scale;
+    if (Math.abs(got - shop / 2) > 0.1) return `${card} gives ${got}, the shop ${shop}`;
+    for (const [text, n] of [[c.text, got], [w.text, shop]]) if (!text.includes(String(+Math.abs(n).toFixed(1)))) return `"${text}" does not say ${n}`;
   }
   return '';
 });
@@ -171,6 +191,12 @@ test('during the escape more monsters come, and they run faster', () => {
 });
 const kill = (t, n, o = {}, owner) => { for (let i = 0; i < n; i++) t.dropLoot(Object.assign(t.spawnEnemy(o.id || 'emberkit'), o), owner); t.enemies().length = 0; }; // n monsters die where they spawned
 const floorCoins = game => game.peek().pickups.reduce((a, p) => a + (p.coin ? p.v : 0), 0);
+test('later stages still pay what evolved monsters used to pay', () => {
+  const { game, t } = stage(3), p = game.peek().player, xp = p.xp; kill(t, 1);
+  if (Math.abs(p.xp - xp - 1.5) > 1e-9) return `${p.xp - xp} XP for a kill`;
+  game.peek().pickups.length = 0; kill(t, 2000); const each = floorCoins(game) / 2000, want = t.COINS.chance * 1.5;
+  return Math.abs(each / want - 1) < 0.1 ? '' : `${each} coins per kill, not ${want}`;
+});
 test('kills once the gate is open give no XP and no coins, so staying behind is no way to farm', () => {
   const { game, t } = stage(), s = game.peek();
   const loot = () => { game.peek().pickups.length = 0; const xp = s.player.xp; kill(t, 60); return [s.player.xp - xp, floorCoins(game) > 0]; };
@@ -226,7 +252,7 @@ test('bonuses: more for a later stage, for beating every mini-boss, and for a qu
 test('monsters are tougher in stage 3, as your attacks have grown a lot by then', () => {
   const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano');
   const hp = n => { game.skipToWave(n); return t.spawnEnemy('emberkit').maxHp / (1 + game.peek().time / 90) / game.SPECIES.emberkit.hp; };
-  const got = [2, 3, 4].map(n => +hp(n).toFixed(2)); return got.join() === '0.22,0.45,1.1' ? '' : 'HP times ' + got;
+  const got = [2, 3, 4].map(n => +hp(n).toFixed(2)); return got.join() === '0.14,0.2,0.6' ? '' : 'HP times ' + got;
 });
 test('after stage 3 comes the boss, with no timer; beating it wins', () => {
   const { game } = stage(3); run(game, 121); walkOut(game);
@@ -273,6 +299,14 @@ test('without maps/backstage.js the Volcano falls back to the endless map, with 
   return !t.arena() && failedChecks === 1 ? '' : `arena ${!!t.arena()}, ${failedChecks} failed`;
 });
 const WARES = ['Max HP', 'Attack', 'Defence', 'Speed', 'Cooldown', 'Magnet', 'Heal'];
+test('enemy shots and hazards are gone in the corridor, a new stage and a new run', () => {
+  const { game } = stage(1), put = () => { const s = game.peek(), o = { kind: 'fire', x: s.player.x + 300, y: s.player.y, vx: 0, vy: 0, r: 5, life: 99, dmg: 1 }; s.foeShots.push({ ...o }); s.hazards.push({ ...o }); };
+  const left = () => game.peek().foeShots.length + game.peek().hazards.length;
+  run(game, 121); put(); if (left() < 2) return `put 2, found ${left()}`; // others may be in the air
+  walkOut(game); if (!game.peek().choices || left()) return `${left()} left in the corridor`;
+  put(); walkBackstage(game); if (game.peek().wave !== 2 || left()) return `${left()} left in stage 2`;
+  put(); game.start('emberkit', 'volcano'); return left() ? `${left()} left in a new run` : '';
+});
 test('the shop sells 4 different items, a revive and a reroll; with no coins you can only leave', () => {
   const seen = new Set();
   for (let seed = 1; seed <= 6; seed++) {
@@ -283,7 +317,8 @@ test('the shop sells 4 different items, a revive and a reroll; with no coins you
     if (t.coins() !== 0 || game.peek().choices?.join() !== c.join()) return 'bought something with no coins';
     tap(game, 7); if (game.peek().state !== 'WAVE_BREAK') return 'could not leave';
   }
-  return seen.size === 7 ? '' : `only ${[...seen]} in 6 shops`;
+  const { game } = shop(7, 1e6); for (let i = 0; i < 12; i++) { press(game, 'Reroll'); game.peek().choices.slice(0, 4).forEach(n => seen.add(n)); }
+  return seen.size === 7 ? '' : `only ${[...seen]} in 7 shops and 12 rerolls`;
 });
 test('the same item costs more each time, and the reroll fee rises but starts low again at the next shop', () => {
   const { game, t } = shop(1, 1e6), cost = name => { const had = t.coins(); press(game, name); return had - t.coins(); };
