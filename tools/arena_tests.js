@@ -5,7 +5,7 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const mapFiles = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => fs.readFileSync(path.join(root, m[1]), 'utf8'));
-const peek = '\n;globalThis.__t = { enterRoom, xpNeeded, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
+const peek = '\n;globalThis.__t = { lavaLean, enterRoom, xpNeeded, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
 
 function load({ W = 800, H = 600, maps = true } = {}) {
   const noop = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
@@ -436,6 +436,14 @@ test('the open maps keep their waves: a break at 1:15, a boss in wave 5', () => 
   const { game } = load(); game.seed(1); game.start('drizzlet', 'cloud'); quiet(game); run(game, 75.2);
   if (game.peek().state !== 'LEVEL_UP') return game.peek().state;
   game.skipToWave(5); return game.peek().boss ? '' : 'no boss';
+});
+
+test('light from lava: shadows and lit edges point away from the nearest lava, and fade out far from it', () => {
+  const { t } = load(), A = { tile: 32, grid: ['.........', '.........', '~........', '.........', '.........'] };
+  const near = t.lavaLean(A, 60, 80), below = t.lavaLean(A, 16, 130), far = t.lavaLean(A, 280, 80);
+  if (!(near.x > 0.95 && Math.abs(near.y) < 0.1)) return `right of the lava it points to ${near.x}, ${near.y}`;
+  if (!(below.y > 0.95)) return `below the lava it points to ${below.x}, ${below.y}`;
+  return near.k > 0.2 && near.k <= 1 && far.k === 0 ? '' : `strength near ${near.k}, far ${far.k}`;
 });
 
 for (const [ok, name, msg] of results) console.log(ok ? 'PASS' : 'FAIL', name, msg ? '- ' + msg : '');

@@ -2,6 +2,24 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-22: Lighter browser checks
+- **What:** new `tools/look.js` takes pictures of the game in a hidden Edge window at low priority, drawing only the frames asked for. `CLAUDE.md` (the "Verify" line) now says to use it instead of Chrome. No game code changed.
+- **Why:** testing in Chrome made the PC lag. The browser runs on the weaker Intel graphics chip, and the tests drew hundreds of full-size frames.
+- **Checked:** two pictures in 4 s, page errors are reported (exit 1), graphics load 43-52% while running against about 41% before.
+- **Skills:** none.
+
+## 2026-12-22: Volcano lighting (slice 5)
+- **What** (looks only, no rule changed; all in `index.html`):
+  - Real light instead of a grey sheet: dim purple everywhere, then lamps for the player, monsters, shots, spells, lava and crater, multiplied with the picture (`drawLight` `:1276`). The open maps use it too, with a neutral dim light.
+  - Lava lights the rock around it. That light is painted once per arena (`arenaArt` `:1460-1466`).
+  - Near lava, shadows stretch away from it and characters and rocks get an orange edge (`lavaLean` `:1301`, `shadow` `:1594`, `RIM` `:1598`).
+  - Embers rise from the lava and crater (`drawEmbers` `:1310`); the top and bottom of the screen are slightly blurred (`drawEdgeBlur` `:1323`). K turns both off.
+- **Why:** the floor was evenly grey and the lava hardly lit anything. This is the HD-2D look chosen in the grilling session.
+- **Checked:** arena tests 53/53 (1 new: shadow direction), combat tests 10/10, `node tools/sim.js 5 1` 5/5 won with exactly the same runs as before, no browser errors.
+- **Speed:** about the same as before, within the noise of the measurement.
+- **Still open:** a moment with many meteors takes about 20 ms a frame (about 50 frames a second) on this computer at 1920x911. The old look did too.
+- **Skills:** game-visuals (lighting), test-driven-development (shadow direction), verify and claude-in-chrome (after the change).
+
 ## 2026-12-22: Slower levelling, orb prices double
 - **What:**
   - Level-ups cost 5, 15, 25, 35... XP, 10 more each time (`xpNeeded` `index.html:691`); it was 10, 15, 20... This applies to all maps.

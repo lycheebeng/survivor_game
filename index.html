@@ -1205,7 +1205,8 @@ function draw() {
   standing.sort((a, b) => a.y - b.y);
   for (const o of standing) o.draw();
 
-  drawDarkness(VW, VH, pools);
+  drawLight(VW, VH, pools, deep);
+  if (arena && strongFx) drawEmbers(VW, VH);
   if (room) drawRoomLights();
   for (let i = 0; i < team.length; i++) { const o = orbAt(i); glowAt(o.x, o.y, o.r * 4.5, ORB_COLOR[SPECIES[team[i].id].type], o.near ? 0.8 : 0.45); }
   drawPlayer(0.45); // a see-through copy on top, so you never lose him in a crowd or behind a rock
@@ -1250,11 +1251,13 @@ function draw() {
   ctx.globalAlpha = 1;
   ctx.restore();
 
+  if (arena && strongFx) drawEdgeBlur(W, H);
   drawVignette(W, H);
   drawHud(W, H);
 }
 
-// ---------- Light: a dark sheet over the world with soft holes cut in it, then coloured glows on top ----------
+// ---------- Light: a "light map" is painted (dim everywhere, coloured lamps added on top), then multiplied with the world ----------
+// Multiply means: white light leaves a colour as it is, orange light turns it orange, dim light darkens it.
 const GLOWS = {}; // one soft round picture per colour, made once: much faster than a new gradient for every shot
 function glowPic(color) {
   if (GLOWS[color]) return GLOWS[color];
@@ -1269,30 +1272,67 @@ function glowAt(x, y, r, color, alpha) {
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = alpha; ctx.imageSmoothingEnabled = true;
   ctx.drawImage(glowPic(color), x - r, y - r, r * 2, r * 2); ctx.restore();
 }
-let darkSheet = null;
-function drawDarkness(VW, VH, pools) {
+let lightMap = null;
+function drawLight(VW, VH, pools, deep) {
   const K = 4, w = Math.ceil(VW / K) + 8, h = Math.ceil(VH / K) + 8; // a quarter of the size: soft light needs no detail
-  if (!darkSheet) darkSheet = document.createElement('canvas');
-  if (darkSheet.width !== w || darkSheet.height !== h) { darkSheet.width = w; darkSheet.height = h; }
-  const g = darkSheet.getContext('2d'), x0 = cam.x - VW / 2 - 16, y0 = cam.y - VH / 2 - 16;
-  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.clearRect(0, 0, w, h);
-  g.fillStyle = arena ? 'rgba(8,3,10,.5)' : 'rgba(4,5,14,.45)'; g.fillRect(0, 0, w, h);
-  g.globalCompositeOperation = 'destination-out';
-  const hole = (x, y, r, a) => { g.globalAlpha = a; g.drawImage(glowPic('#fff'), (x - r - x0) / K, (y - r - y0) / K, r * 2 / K, r * 2 / K); };
-  hole(player.x, player.y, 330, 1); hole(player.x, player.y, 180, 0.6);
-  for (const p of shots) hole(p.x, p.y, 70, 0.6);
-  for (const e of enemies) hole(e.x, e.y, e.r * 5, 0.5); // so you can always read what is coming
-  for (const z of zones) hole(z.x, z.y, z.r * 1.8, 0.8);
-  for (const f of effects) if (!f.ghost) hole(f.x, f.y, (f.r || f.size) * 1.3, 0.6 * f.life / (f.max || 0.25));
-  if (MAPS[map].pool === 'lava') for (const p of pools) hole(p.x, p.y, p.r * 2, 0.9);
+  if (!lightMap) lightMap = document.createElement('canvas');
+  if (lightMap.width !== w || lightMap.height !== h) { lightMap.width = w; lightMap.height = h; }
+  const g = lightMap.getContext('2d'), x0 = cam.x - VW / 2 - 16, y0 = cam.y - VH / 2 - 16;
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+  g.fillStyle = !arena ? '#8e8f96' : room ? '#756b84' : '#594d6e'; g.fillRect(0, 0, w, h); // the light where no lamp reaches: a cold purple in the Volcano
+  g.globalCompositeOperation = 'lighter';
+  const lamp = (x, y, r, color, a) => { g.globalAlpha = Math.min(1, a); g.drawImage(glowPic(color), (x - r - x0) / K, (y - r - y0) / K, r * 2 / K, r * 2 / K); };
+  lamp(player.x, player.y, 330, '#fff', 0.5); lamp(player.x, player.y, 170, '#ffe9cf', 0.4);
+  for (const e of enemies) lamp(e.x, e.y, e.r * 5, '#fff', 0.4); // so you can always read what is coming
+  for (const p of shots) lamp(p.x, p.y, 95, TYPE_COLOR[p.type], 0.5);
+  for (const z of zones) lamp(z.x, z.y, z.r * 1.8, TYPE_COLOR[z.type], 0.6);
+  for (const f of effects) if (!f.ghost) lamp(f.x, f.y, (f.r || f.size) * 1.3, f.flash || '#fff', 0.5 * f.life / (f.max || 0.25));
+  if (deep) for (const l of fx3d.lights) lamp(l.x, l.y, l.r * 1.7, l.color, l.a); // your spells light up the ground and everyone around them
+  if (MAPS[map].pool === 'lava') for (const p of pools) lamp(p.x, p.y, p.r * 2, '#ffb080', 0.9);
   if (arena) {
-    const v = visibleTiles(VW, VH), flicker = 0.32 + 0.05 * Math.sin(time * 5);
-    for (let r = v.r0; r <= v.r1; r++) for (let c = v.c0; c <= v.c1; c++) if (arena.grid[r][c] === '~') hole((c + 0.5) * 32, (r + 0.5) * 32, 75, flicker);
-    if (room) for (const p of [arena.shrine, arena.shop, arena.gates[0]]) hole(p.x, p.y - 50, 210, 1);
-    const C = arenaArt(arena).crater;
-    if (C) hole(C.x, C.y - 20, C.rx * 1.7, 1);
+    const art = arenaArt(arena), C = art.crater, flicker = strongFx ? 0.92 + 0.05 * Math.sin(time * 5) + 0.03 * Math.sin(time * 13) : 0.92;
+    g.globalAlpha = flicker; g.drawImage(art.glow, -x0 / K, -y0 / K, arena.w / K, arena.h / K);
+    if (C) lamp(C.x, C.y - 20, C.rx * 2, '#ffa060', flicker);
+    if (room) { lamp(arena.shrine.x, arena.shrine.y - 50, 230, '#d8c8ff', 0.8); lamp(arena.shop.x, arena.shop.y - 50, 230, '#ffd9a0', 0.8); lamp(arena.gates[0].x, arena.gates[0].y - 50, 210, '#bfe8ff', 0.6); }
+    else if (exit) lamp(exit.x, exit.y, 340, '#9fe4ff', 1);
   }
-  ctx.save(); ctx.imageSmoothingEnabled = true; ctx.drawImage(darkSheet, x0, y0, w * K, h * K); ctx.restore();
+  ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.imageSmoothingEnabled = true; ctx.drawImage(lightMap, x0, y0, w * K, h * K); ctx.restore();
+}
+function lavaLean(A, x, y) { // which way lava light pushes a shadow at this spot: x, y = direction away from the lava, k = strength 0..1
+  const T = A.tile, REACH = 130, n = Math.ceil(REACH / T), c0 = Math.floor(x / T), r0 = Math.floor(y / T); let vx = 0, vy = 0;
+  for (let r = r0 - n; r <= r0 + n; r++) for (let c = c0 - n; c <= c0 + n; c++) {
+    const ch = A.grid[r]?.[c]; if (ch !== '~' && ch !== 'C') continue;
+    const dx = x - (c + 0.5) * T, dy = y - (r + 0.5) * T, d = Math.hypot(dx, dy) || 1; if (d >= REACH) continue;
+    const near = (1 - d / REACH) ** 2; vx += dx / d * near; vy += dy / d * near; // lava on both sides cancels out
+  }
+  const len = Math.hypot(vx, vy); return len ? { x: vx / len, y: vy / len, k: Math.min(1, len) } : { x: 0, y: 0, k: 0 };
+}
+function drawEmbers(VW, VH) { // sparks rising off the lava. Each one's place comes only from the clock, so there is no list to keep and no random number used
+  const { lava, crater: C } = arenaArt(arena), extra = C ? 30 : 0;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < lava.length + extra; i++) {
+    const own = tileHash(i, 3), t = time * (0.22 + own * 0.2) + own * 9, turn = Math.floor(t), u = t - turn, side = tileHash(i, turn) - 0.5; // u: 0 just born, 1 gone
+    const big = i >= lava.length, [bx, by] = big ? [C.x + side * C.rx, C.y - 30] : lava[i];
+    const x = bx + (big ? 0 : side * 30) + Math.sin(u * 7 + i) * 9, y = by - u * (big ? 190 : 100);
+    if (Math.abs(x - cam.x) > VW / 2 + 5 || Math.abs(y - cam.y) > VH / 2 + 5) continue;
+    const s = 1.5 + own * 1.5; ctx.globalAlpha = Math.sin(u * Math.PI) * 0.9; ctx.fillStyle = u < 0.4 ? '#ffd27a' : '#ff7a2a'; ctx.fillRect(x, y, s, s);
+  }
+  ctx.restore();
+}
+let softStrip = null;
+function drawEdgeBlur(W, H) { // the top and bottom of the screen go slightly out of focus, like a photo of a small model
+  const S = 3, band = Math.round(H * 0.16), w = Math.ceil(W / S), h = Math.ceil(band / S), py = H / 2 + (player.y - cam.y) * zoom;
+  if (!softStrip) softStrip = document.createElement('canvas');
+  if (softStrip.width !== w || softStrip.height !== h) { softStrip.width = w; softStrip.height = h; }
+  const g = softStrip.getContext('2d');
+  for (const top of [true, false]) {
+    const y = top ? 0 : H - band, away = Math.min(1, ((top ? py : H - py) - band) / 120); // in a corner of the arena you can stand in this strip: then it stays sharp
+    if (away <= 0) continue;
+    g.globalCompositeOperation = 'copy'; g.imageSmoothingEnabled = true; g.drawImage(canvas, 0, y, W, band, 0, 0, w, h); // shrink it...
+    const fade = g.createLinearGradient(0, top ? 0 : h, 0, top ? h : 0); fade.addColorStop(0, '#000'); fade.addColorStop(0.35, '#000'); fade.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalCompositeOperation = 'destination-in'; g.fillStyle = fade; g.fillRect(0, 0, w, h);
+    ctx.save(); ctx.globalAlpha = away; ctx.imageSmoothingEnabled = true; ctx.drawImage(softStrip, 0, y, W, band); ctx.restore(); // ...and stretch it back: a cheap blur
+  }
 }
 let vignette = null;
 function drawVignette(W, H) { // dark screen edges; they turn red when you are hit, and pulse when you are nearly dead
@@ -1417,7 +1457,14 @@ function arenaArt(A) {
       }
     }
   }
-  return A.art = { pic, over, flow, crater, texture: lavaTexture() };
+  const glow = document.createElement('canvas'), L = 8; glow.width = Math.ceil(A.w / L); glow.height = Math.ceil(A.h / L); // all the light the lava and the vents give off, painted once
+  const gg = glow.getContext('2d'); gg.globalCompositeOperation = 'lighter';
+  const lamp = (x, y, r, color, a) => { gg.globalAlpha = a; gg.drawImage(glowPic(color), (x - r) / L, (y - r) / L, r * 2 / L, r * 2 / L); };
+  for (const [x, y] of lava) lamp(x, y, 150, '#ff6a30', 0.15);
+  g.forEach((row, r) => [...row].forEach((ch, c) => { if ('VX'.includes(ch)) lamp((c + 0.5) * T, (r + 0.5) * T, 80, '#ff4a1a', 0.5); }));
+  const fg = pic.getContext('2d'); fg.save(); fg.globalCompositeOperation = 'color-dodge'; fg.globalAlpha = 0.45; fg.imageSmoothingEnabled = true; // brighten the bare rock near lava, keeping its cracks dark
+  fg.drawImage(glow, 0, 0, pic.width, pic.height); fg.restore();
+  return A.art = { pic, over, flow, crater, lava, glow, texture: lavaTexture() };
 }
 function drawArenaFloor(VW, VH) {
   const art = arenaArt(arena), x = Math.max(0, Math.floor(cam.x - VW / 2 - 16)), y = Math.max(0, Math.floor(cam.y - VH / 2 - 16));
@@ -1504,10 +1551,13 @@ function arenaTops(VW, VH) { // the volcano and the spires, as things to sort am
 function drawSpire(c, r, T) { // a jagged rock: dark side, lit side, bright ridge
   const x = c * T, y = (r + 1) * T, h = 52 + tileHash(c, r) * 26, tip = x + 9 + tileHash(r, c) * 12;
   const poly = (color, ...pts) => { ctx.fillStyle = color; ctx.beginPath(); pts.forEach(([a, b], i) => i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.fill(); };
-  ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); ctx.ellipse(x + T / 2, y - 3, T * 0.72, 9, 0, 0, 7); ctx.fill();
+  const lean = lavaLean(arena, x + T / 2, y); shadow(x + T / 2, y - 3, T * 0.72, lean);
+  ctx.save(); if (lean.x < 0) { ctx.translate(2 * x + T, 0); ctx.scale(-1, 1); } // lava on its right: flip it, so the lit side faces the lava
   poly('#241a1d', [x - 3, y], [x + 3, y - h * 0.5], [tip, y - h], [x + T - 6, y - h * 0.45], [x + T + 3, y]);
   poly('#4e3a39', [x - 3, y], [x + 3, y - h * 0.5], [tip, y - h], [tip + 2, y - h * 0.4], [x + T * 0.45, y]);
   poly('#8a5a47', [x + 3, y - h * 0.5], [tip, y - h], [tip - 1, y - h * 0.6], [x + 6, y - h * 0.35]);
+  if (lean.k > 0.05) { ctx.globalAlpha = lean.k * 0.6; poly('#ff7a30', [x - 3, y], [x + 3, y - h * 0.5], [tip, y - h], [tip - 1, y - h * 0.6], [x + 8, y]); }
+  ctx.restore();
 }
 function drawCrater(art, C) { // the volcano: stacked rings of rock rising to a rim, with a lava lake inside
   const RISE = 34, ring = (k, up, color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(C.x, C.y - up, C.rx * k, C.ry * k, 0, 0, Math.PI * 2); ctx.fill(); };
@@ -1541,7 +1591,11 @@ function tinted(id, color) {
   g.drawImage(img, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
   return TINTED[key] = c;
 }
-function shadow(x, y, r) { ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.38, 0, 0, 7); ctx.fill(); }
+function shadow(x, y, r, lean) { // near lava it stretches away from the light
+  ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.38, 0, 0, 7); ctx.fill();
+  if (lean?.k > 0.05) { const L = r * 1.5 * lean.k; ctx.beginPath(); ctx.ellipse(x + lean.x * L, y + lean.y * L * 0.6, r * 0.7 + L, r * 0.36, Math.atan2(lean.y * 0.6, lean.x), 0, 7); ctx.fill(); }
+}
+const RIM = '#ffa04a'; // the bright orange edge on the side that faces the lava
 
 // Element orbs: one per element you carry, circling the wizard. An orb swells when its element attacks. They only show; they never hit.
 // The ring is squashed, so it looks like it lies around him, seen from slightly above.
@@ -1606,11 +1660,14 @@ function drawEnemy(e) {
   if (up) { sx = 1.18; sy = 0.82; x += Math.sin(time * 70) * 1.5; }
   if (leap) { sx = 0.92; sy = 1.12; }
   const w = size * sx, h = size * sy, foot = e.y + e.r * 1.15;
-  shadow(e.x, foot, e.r * 1.25);
+  const lean = arena ? lavaLean(arena, e.x, foot) : null;
+  shadow(e.x, foot, e.r * 1.25, lean);
   const img = e.flash > 0 ? tinted(e.id, '#ffffff') : SPRITES[e.id];
   if (!img) circle(e.x, e.y, e.r, e.flash > 0 ? '#fff' : SPECIES[e.id].color); // no picture: a coloured circle
   else {
     ctx.save(); ctx.translate(x, foot); ctx.rotate(e.mode === 'chase' ? step * 0.06 : 0);
+    const rim = lean?.k > 0.05 && tinted(e.id, RIM);
+    if (rim) { ctx.globalAlpha = lean.k; ctx.drawImage(rim, -w / 2 - lean.x * 2.5, -h - lean.y * 2.5, w, h); ctx.globalAlpha = 1; } // peeks out behind the body
     ctx.drawImage(img, -w / 2, -h, w, h);
     if (up) { ctx.globalAlpha = 0.25 + 0.3 * (1 - e.modeLeft / (e.boss ? BOSS_LUNGE : LUNGE).windup); const red = tinted(e.id, '#ff2a10'); if (red) ctx.drawImage(red, -w / 2, -h, w, h); }
     ctx.restore();
@@ -1635,7 +1692,8 @@ function drawPlayer(alpha) {
   const p = player, attacking = p.faceTime > 0, white = p.hurtCd > 0.3, x = p.x, y = p.y;
   const fx = attacking ? p.faceX : p.dirX, fy = attacking ? p.faceY : p.dirY, hand = handPos(Math.atan2(fy, fx)); // what he looks at, and where the book is
   const weapon = () => p.cls.weapon(hand.x, hand.y, Math.max(0, p.faceTime) / CAST_TIME), behind = walkRow(fx, fy) === 2; // seen from the back, his body hides the book
-  if (alpha === 1) shadow(p.x, p.y + 20, 13);
+  const lean = arena && alpha === 1 ? lavaLean(arena, p.x, p.y + 20) : null;
+  if (alpha === 1) shadow(p.x, p.y + 20, 13, lean);
   ctx.globalAlpha = p.dashLeft > 0 ? alpha * 0.5 : alpha; // see-through while dashing = can't be hit
   if (alpha === 1) drawOrbs(false); // the far half of the ring goes behind him
   if (behind && alpha === 1) weapon(); // not in the see-through copy, or it would show through his hood
@@ -1644,6 +1702,8 @@ function drawPlayer(alpha) {
   else if (id === 'trainer') ctx.drawImage(img, x - img.width / 2, y - img.height / 2);
   else {
     const F = WALK_FRAME, frame = p.moving ? Math.floor(p.walked / WALK_STEP_PX) % 8 : WALK_IDLE_FRAME;
+    const rim = lean?.k > 0.05 && !white && tinted(id, RIM), body = ctx.globalAlpha;
+    if (rim) { ctx.globalAlpha = body * lean.k; ctx.drawImage(rim, frame * F, walkRow(fx, fy) * F, F, F, x - F / 2 - lean.x * 1.5, y - F / 2 - lean.y * 1.5, F, F); ctx.globalAlpha = body; }
     ctx.drawImage(img, frame * F, walkRow(fx, fy) * F, F, F, x - F / 2, y - F / 2, F, F);
   }
   if (!behind) weapon();
