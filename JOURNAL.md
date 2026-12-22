@@ -9,6 +9,12 @@ Short notes on what changed, why, and which skills were used. Newest first.
 - **Balance:** the bot wins 31 of 48 Volcano runs (28 before; that gap can be luck).
 - **Skills:** test-driven-development (the new rules), verify and claude-in-chrome (after the change).
 
+## 2026-12-22: Seed testing kit
+- **What:** new `docs/seed-testing-kit.md`, a ready-to-paste prompt and a file list for adding seeded headless play-testing (`random()`, `window.game`, `tools/sim.js`, the verify skill) to another project. No game code changed.
+- **Why:** you want to reuse the seed testing in other projects.
+- **Also:** the verify skill moved to your user-level folder (`C:\Users\pc\.claude\skills\verify\SKILL.md`), rewritten so it fits any game with a `tools/sim.js`. This game's browser-check details moved into `CLAUDE.md` (the "Verify" line). The project copy `.claude/skills/verify/` is deleted.
+- **Skills:** none. Docs and skill files written from `tools/sim.js` and the old verify skill.
+
 ## 2026-12-22: Orb upgrades instead of orb levels
 - **What:**
   - Orbs no longer level up or evolve from kills, and the "Train" card is gone. Level-ups offer 3 power cards (`rollChoices` `index.html:811`).
