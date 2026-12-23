@@ -8,7 +8,10 @@
 // In the Volcano it dashes out of lava, and runs to the open gate when the stage timer ends.
 // At the Sea it likes dry sand and planks better than water, walks ashore when a shark it can see is after it,
 // and dashes out of a shark's ring once that stands still.
-// Usage: node tools/sim.js [runs=5] [seed=1]
+// After a boss it walks to the gate, along the cliff and on to the next map, so a run is the whole run.
+// Usage: node tools/sim.js [runs=5] [seed=1] [map]   (a map name, such as sea, plays only that map)
+// It plays 4 games at the same time. A run doesn't depend on the runs before it: seed 7 as run 7 of 9 is the same game as in
+// `node tools/sim.js 1 7` when the starter is the same (the starters go in turn: run 1, 5, 9 play Emberkit).
 // Prints one line per run, then a summary. Exit code 1 if a run crashes, a self-check fails, or runs aren't repeatable.
 const fs = require('fs'), path = require('path'), vm = require('vm');
 
@@ -213,14 +216,14 @@ function playRun(env, starter, seed) {
   const tap = k => { key(k, true); key(k, false); };
 
   game.seed(seed);
-  const open = Object.keys(game.MAPS).filter(id => game.isOpen(id, game.SPECIES[starter].type));
-  const mapId = open[Math.floor(R() * open.length)];
-  game.start(starter, mapId);
-  lava = game.MAPS[mapId].pool === 'lava'; // shallow water only slows, so the bot wades through it
+  game.start(starter, onlyMap || undefined); // the whole run from the Volcano, or only the map you ask for
   const use = { Q: 0, W: 0, E: 0, R: 0, levelUps: 0 };
-  let spin = 1;
-  for (let i = 0; i < 60 * 900; i++) { // 15 minutes of game time at most
+  let spin = 1, onward = null; const bossTime = {}; // onward = what it carries into the corridor after the first boss
+  for (let i = 0; i < 60 * 1500; i++) { // 25 minutes of game time at most
     let s = P();
+    lava = game.MAPS[s.map].pool === 'lava'; // the run changes maps; shallow water only slows, so the bot wades through it
+    if (s.boss) (bossTime[s.map] ??= { from: s.time }).to = s.time;
+    if (!onward && s.calm && s.room && !s.room.view) onward = { level: s.player.level, coins: s.coins, clock: s.room.clock };
     if (s.state === 'VICTORY' || s.state === 'GAME_OVER') break;
     if (s.state === 'LEVEL_UP') { tap(String(1 + Math.floor(R() * s.choices.length))); use.levelUps++; continue; } // level-ups and wave rewards
     if (i % 600 === 0) spin = -spin;
@@ -281,29 +284,54 @@ function playRun(env, starter, seed) {
   }
   for (const k of held) key(k, false);
   const s = P();
-  const state = s.state === 'VICTORY' || s.state === 'GAME_OVER' ? s.state : 'TIMEOUT'; // still alive after 15 minutes
-  return { starter, map: mapId, seed, state, wave: s.wave, time: s.time, level: s.player.level, hp: Math.max(0, Math.round(s.player.hp)),
-           team: s.team.map(m => m.id), ...use, opened: [...s.progress.unlocked] };
+  const state = s.state === 'VICTORY' || s.state === 'GAME_OVER' ? s.state : 'TIMEOUT'; // still alive after 25 minutes
+  return { starter, map: s.map, seed, state, wave: s.wave, time: s.runTime + s.time, level: s.player.level, hp: Math.max(0, Math.round(s.player.hp)),
+           team: s.team.map(m => m.id), ...use, onward, fights: Object.values(bossTime).map(b => b.to - b.from) };
 }
 
 const fmt = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-const runs = +(process.argv[2] || 5), seed0 = +(process.argv[3] || 1);
-const env = loadGame(); // one game for all runs, so map unlocks carry over like real play
-const t0 = Date.now(), results = [];
-let ok = true;
-for (let r = 0; r < runs; r++) {
-  const starter = env.game.BASE_FORMS[r % 4];
-  try { results.push(playRun(env, starter, seed0 + r)); }
-  catch (err) { ok = false; console.log(`run ${r + 1} CRASHED:`, err.stack); continue; }
-  const x = results.at(-1);
-  console.log(`${String(r + 1).padStart(2)}. seed ${String(x.seed).padEnd(4)} ${x.starter.padEnd(9)} ${x.map.padEnd(8)} ${x.state.padEnd(9)} wave ${x.wave}  ${fmt(x.time)}  lvl ${String(x.level).padEnd(3)} hp ${String(x.hp).padEnd(4)}` +
-              `team ${x.team.length}  Q${x.Q} W${x.W} E${x.E} R${x.R}  maps opened: ${x.opened.join(',') || '-'}`);
+const runs = +(process.argv[2] || 5), seed0 = +(process.argv[3] || 1), onlyMap = process.argv[4]; // a map name plays only that map, from its first stage
+const PROCESSES = 4; // games played at the same time, at low priority, so the computer stays usable
+const CHECK = 'check';
+
+// One job in its own process: a run in a fresh game, or the check run. The first run's game then plays the check run too:
+// if that ends differently from the check run in a fresh game, a seed doesn't replay or something of an old run stays behind.
+function work(job) {
+  const env = loadGame(), out = {};
+  try {
+    out.x = job === CHECK ? playRun(env, 'emberkit', 42) : playRun(env, env.game.BASE_FORMS[job % 4], seed0 + job);
+    if (job === 0) out.again = playRun(env, 'emberkit', 42);
+  } catch (err) { out.crash = err.stack; }
+  process.send({ ...out, failed: env.failedChecks() }, () => process.exit(0));
 }
-// Self-check: the same seed must replay the same run (proves the game is deterministic when stepped).
-const a = playRun(loadGame(), 'emberkit', 42), b = playRun(loadGame(), 'emberkit', 42);
-const same = JSON.stringify(a) === JSON.stringify(b);
-if (!same) ok = false;
-if (env.failedChecks()) ok = false;
-const wins = results.filter(x => x.state === 'VICTORY').length;
-console.log(`\n${wins}/${runs} won | repeatable: ${same ? 'yes' : 'NO'} | self-checks failed: ${env.failedChecks()} | ${((Date.now() - t0) / 1000).toFixed(1)}s real time`);
-process.exit(ok ? 0 : 1);
+function start(job) {
+  return new Promise(done => {
+    let got = null;
+    const child = require('child_process').fork(__filename, process.argv.slice(2), { env: { ...process.env, JOB: String(job) } });
+    try { require('os').setPriority(child.pid, 10); } catch (e) { /* not allowed here: it runs at normal priority */ }
+    child.on('message', m => { got = m; });
+    child.on('exit', code => done(got || { crash: `the process stopped (exit ${code}) without a result`, failed: 0 }));
+  });
+}
+async function main() {
+  const t0 = Date.now(), jobs = [0, CHECK, ...Array.from({ length: runs - 1 }, (_, i) => i + 1)], told = {};
+  let shown = 0;
+  await Promise.all(Array.from({ length: PROCESSES }, async () => {
+    while (jobs.length) {
+      const job = jobs.shift(); told[job] = await start(job);
+      while (told[shown]) print(shown, told[shown++]); // in order, as soon as every run before it is done
+    }
+  }));
+  const all = Object.values(told), crashed = all.filter(o => o.crash), failed = all.reduce((n, o) => n + o.failed, 0);
+  if (told[CHECK].crash) console.log('check run CRASHED:', told[CHECK].crash);
+  const same = !!told[0].again && JSON.stringify(told[0].again) === JSON.stringify(told[CHECK].x);
+  const wins = all.filter(o => o !== told[CHECK] && o.x?.state === 'VICTORY').length;
+  console.log(`\n${wins}/${runs} won | repeatable: ${same ? 'yes' : 'NO'} | self-checks failed: ${failed} | ${((Date.now() - t0) / 1000).toFixed(1)}s real time`);
+  process.exit(same && !failed && !crashed.length ? 0 : 1);
+}
+function print(r, { x, crash }) {
+  if (crash) console.log(`run ${r + 1} CRASHED:`, crash);
+  if (x) console.log(`${String(r + 1).padStart(2)}. seed ${String(x.seed).padEnd(4)} ${x.starter.padEnd(9)} ${x.map.padEnd(8)} ${x.state.padEnd(9)} stage ${x.wave}  ${fmt(x.time).padStart(5)}  lvl ${String(x.level).padEnd(3)} hp ${String(x.hp).padEnd(4)}` +
+                     `team ${x.team.length}  Q${x.Q} W${x.W} E${x.E} R${x.R}  boss ${x.fights.map(fmt).join(' ') || '-'}${x.onward ? `  next map at lvl ${x.onward.level}, ${x.onward.coins} coins, ${fmt(x.onward.clock)}` : ''}`);
+}
+if (process.env.JOB) work(process.env.JOB === CHECK ? CHECK : +process.env.JOB); else main();

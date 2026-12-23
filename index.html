@@ -28,18 +28,13 @@
 <div id="title" class="overlay show">
   <h1>Creature Survivors</h1>
   <p class="hint">Move with the arrow keys. Q dashes. You are a wizard: your book casts at the nearest enemy on its own. Each element you carry (up to 3) gives a skill<br>
-    on W, E and R, aimed at the nearest enemy (press M to aim with the mouse instead, N to mute, K to turn off shake and flashes).<br>Enemies glow red before they leap at you: step aside or dash. After each wave, pick a new element and its skill:<br>
-    the next skill of that element, or a pair skill with an element you already have. Survive 4 waves, then beat the boss. In the Volcano and the Sea: 3 stages of 2 minutes, and when the timer hits 0:00, run to the open gate. Pick up coins on the way: any left on the floor are lost. Spend them in the shop between stages.<br>
+    on W, E and R, aimed at the nearest enemy (press M to aim with the mouse instead, N to mute, K to turn off shake and flashes).<br>Enemies glow red before they leap at you: step aside or dash.<br>Your run starts in the Volcano and goes on to the Sea. Each has 3 stages of 2 minutes and then a boss: when the timer hits 0:00, run to the open gate.<br>
+    After each stage, pick a new element and its skill: the next skill of that element, or a pair skill with an element you already have.<br>
+    Pick up coins on the way (any left on the floor are lost) and spend them in the shop between stages.<br>
     At the Sea the water rises with every stage. Water slows you and sharks bite whoever stands in it; sand and wooden planks are safe.</p>
   <p id="record" class="hint"></p>
   <h2>Pick your element</h2>
   <div id="starters" class="cards"></div>
-</div>
-
-<div id="maps" class="overlay">
-  <h2>Pick a map</h2>
-  <div id="mapList" class="cards"></div>
-  <div class="cards"><button id="mapsBack"><b>Back</b>change element</button></div>
 </div>
 
 <div id="levelup" class="overlay">
@@ -58,6 +53,7 @@
 <script src="maps/backstage.js"></script>
 <script src="maps/volcano.js"></script> <!-- arena maps: plain scripts, so double-click still works -->
 <script src="maps/sea.js"></script>
+<script src="maps/lookout.js"></script> <!-- the cliff walk after a boss -->
 <script>
 // ---------- Data: the type chart and the species table (Type Object) ----------
 // The cycle: water beats fire, fire beats air, air beats earth, earth beats water.
@@ -241,12 +237,13 @@ const HP_PER_LEVEL = 2; // max HP you gain with every level
 const lastWave = () => arena ? STAGES + 1 : WAVES; // the one with the boss
 const waveLength = () => arena ? STAGE_LENGTH : WAVE_LENGTH;
 
-// ---------- Maps: one per element. Your element's opposite map (neutral to you) is always open. ----------
+// ---------- Maps: one per element. RUN says which ones a run plays. ----------
+// tough and bossTough: how many times the health its monsters (mini-bosses too) and its boss have, because you arrive with everything you won on the maps before it
 const MAPS = {
-  volcano:  { name: 'Volcano',  type: 'fire',  ground: '#2a1714', grid: '#3d211c', pool: 'lava' },
-  sea:      { name: 'Sea',      type: 'water', ground: '#10202e', grid: '#18304a', pool: 'shallow' },
-  cloud:    { name: 'Cloud',    type: 'air',   ground: '#2a2f3a', grid: '#3a4150', wind: true },
-  mountain: { name: 'Mountain', type: 'earth', ground: '#1f1d16', grid: '#302c20', pool: 'rock' },
+  volcano:  { name: 'Volcano',  type: 'fire',  ground: '#2a1714', grid: '#3d211c', pool: 'lava', tough: 1, bossTough: 1 },
+  sea:      { name: 'Sea',      type: 'water', ground: '#10202e', grid: '#18304a', pool: 'shallow', tough: 3.5, bossTough: 1.5 },
+  cloud:    { name: 'Cloud',    type: 'air',   ground: '#2a2f3a', grid: '#3a4150', wind: true, tough: 1, bossTough: 1 },
+  mountain: { name: 'Mountain', type: 'earth', ground: '#1f1d16', grid: '#302c20', pool: 'rock', tough: 1, bossTough: 1 },
 };
 // Pools: Volcano lava, Sea shallow water and Mountain rocks. The ground is split into squares, and a hash of each square decides
 // if it has a pool and where. That fills an endless world without storing anything; `poolSalt` changes it every run.
@@ -328,7 +325,12 @@ function cameraFor(A, p, W, H) { // the world point at the middle of the screen:
   return { x: fit(p.x, A.w, W), y: fit(p.y, A.h, H) };
 }
 let cam = { x: 0, y: 0 }; // what draw() used this frame
-const view = () => cameraFor(arena, player, viewW(), viewH()); // the middle of the screen, worked out fresh
+const LOOKOUT_END = 576; // on the cliff a low window shows the path and the village, and loses the sky first: the view ends this far down
+function view() { // the middle of the screen, worked out fresh
+  const c = cameraFor(arena, player, viewW(), viewH());
+  if (room?.view) c.y = Math.max(viewH() / 2, LOOKOUT_END - viewH() / 2);
+  return c;
+}
 const inLava = (x, y, A = arena) => A ? !A.sea && tileAt(A, x, y) === '~' : MAPS[map]?.pool === 'lava' && inPool(x, y);
 function arenaSpawnPoint(A, c, W, H, r) { // one of the 3 vents or cracks nearest to the screen that a body of radius r can use unseen (c = middle of the screen)
   const past = p => Math.max(Math.abs(p.x - c.x) - W / 2, Math.abs(p.y - c.y) - H / 2) - r * 1.7 - 12; // how far beyond the edge; sprites are 1.7x as big as the body
@@ -538,7 +540,6 @@ function chaseAngle(e) { // which way e should walk to reach the player
 
 const OPPOSITE = { fire: 'earth', earth: 'fire', water: 'air', air: 'water' };
 const mapOf = type => Object.keys(MAPS).find(id => MAPS[id].type === type);
-const neutralMap = type => mapOf(OPPOSITE[type]);
 const BOSS_HP_MULT = 10;    // boss HP = 10x a normal creature of its kind
 const BOSS_WAVE_SPAWN = 0.8; // seconds between normal spawns during the boss wave (fewer, so shots reach the boss)
 // Wave 1 is "fodder", like the opening minute of the genre: weak, slow enemies that die in 1-2 hits,
@@ -603,7 +604,6 @@ if (ARENAS.volcano) { // lava, walls and the camera, tried out on the Volcano
   const c1 = cameraFor(A, { x: 10, y: 10 }, 800, 600), c2 = cameraFor(A, { x: A.w / 2, y: 600 }, 800, 600), c3 = cameraFor(A, { x: 50, y: 50 }, 4000, 3000);
   console.assert(c1.x === 400 && c1.y === 300 && c2.x === A.w / 2 && c2.y === 600 && c3.x === A.w / 2 && c3.y === A.h / 2, 'camera stops at the walls, centres a small arena');
 }
-console.assert(neutralMap('fire') === 'mountain' && neutralMap('water') === 'cloud' && neutralMap('air') === 'sea' && neutralMap('earth') === 'volcano', 'neutral maps');
 
 // ---------- Sprites: sprites/<id>.png, monsters 32x32 facing you, trainer 32x48. Missing file = coloured circle. ----------
 // sprites/trainer_walk.png is the trainer's walk sheet: 4 rows (down, right, up, left) x 8 frames, 48x48 each.
@@ -653,27 +653,38 @@ function sfx(id, vol = 0.5) {
   voices++; c.onended = c.onerror = end; c.play().catch(end);
 }
 
-// ---------- Save: unlocked maps and per-map records in localStorage ----------
-// Every run starts fresh with a base form; nothing caught or evolved carries over.
+// ---------- Save: how far you got, in localStorage ----------
+// Every run starts fresh at the first map; only this record is kept.
 try { localStorage.removeItem('creatureSurvivors.unlocked'); localStorage.removeItem('creatureSurvivors.record'); } catch (e) { /* storage blocked */ }
-const MAPS_KEY = 'creatureSurvivors.maps';
-function loadMaps() {
-  const fresh = { unlocked: [], records: {} };
+const RUN = ['volcano', 'sea']; // the maps of a run, in order. A map without an arena file ends the run before it
+const RECORD_KEY = 'creatureSurvivors.run';
+const bossWave = id => ARENAS[id] ? STAGES + 1 : WAVES;
+function loadRecord() { // reads only what makes sense: the saved text can be old, cut off or changed by hand
+  const fresh = { furthest: null, wins: 0, bestTime: null };
   try {
-    const m = JSON.parse(localStorage.getItem(MAPS_KEY));
-    if (!m || !Array.isArray(m.unlocked) || typeof m.records !== 'object' || !m.records) return fresh;
-    fresh.unlocked = m.unlocked.filter(id => MAPS[id]);
-    for (const id in MAPS) {
-      const r = m.records[id];
-      if (r && typeof r.wins === 'number') fresh.records[id] = { wins: r.wins, bestTime: typeof r.bestTime === 'number' ? r.bestTime : null };
-    }
+    const { furthest: f, wins, bestTime } = JSON.parse(localStorage.getItem(RECORD_KEY)) || {};
+    if (f && RUN.includes(f.map) && Number.isInteger(f.wave) && f.wave >= 1 && f.wave <= bossWave(f.map)) fresh.furthest = { map: f.map, wave: f.wave };
+    if (Number.isInteger(wins) && wins > 0) { fresh.wins = wins; if (bestTime > 0 && Number.isFinite(bestTime)) fresh.bestTime = bestTime; }
   } catch (e) { /* bad or missing save */ }
   return fresh;
+}
+const saveRecord = () => save(RECORD_KEY, record);
+function reached() { // a new stage began: remember it if you were never this far
+  const f = record.furthest, far = (id, n) => RUN.indexOf(id) * 100 + n;
+  if (!counts || (f && far(map, wave) <= far(f.map, f.wave))) return;
+  record.furthest = { map, wave }; saveRecord();
+}
+function recordLine() {
+  const { furthest: f, wins, bestTime } = record, parts = [];
+  if (f) parts.push(`Furthest: ${MAPS[f.map].name}, ${f.wave === bossWave(f.map) ? 'the boss' : `${ARENAS[f.map] ? 'stage' : 'wave'} ${f.wave}`}`);
+  if (wins) parts.push(`Wins: ${wins}${bestTime ? `, best time ${fmtTime(bestTime)}` : ''}`);
+  return parts.join('. ');
 }
 function save(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage blocked: progress just isn't kept */ }
 }
-let progress = loadMaps(); // maps opened by wins (your neutral map is open on top of these)
+let record = loadRecord();
+let counts = false; // only a normal run from the first map counts for the record, not a test that jumps ahead
 
 // ---------- Canvas and input ----------
 const canvas = document.getElementById('c');
@@ -690,7 +701,8 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   keys[k] = true;
   if (state === 'LEVEL_UP' && /^[1-9]$/.test(e.key) && !e.repeat) chooseUpgrade(+e.key - 1);
-  if ((state === 'GAME_OVER' || state === 'VICTORY') && e.key === 'Enter') showTitle();
+  if (e.key === 'Enter' && e.repeat) e.preventDefault(); // holding Enter must not press the next screen's button too
+  if ((state === 'GAME_OVER' || state === 'VICTORY') && e.key === 'Enter' && !e.repeat) { e.preventDefault(); showTitle(); } // or the browser clicks the first starter with this same key press
   if ((state === 'PLAYING' || state === 'WAVE_BREAK') && !e.repeat) {
     if (k === 'q') dash();
     if (k === 'm') mouseAim = !mouseAim;
@@ -717,6 +729,9 @@ let exit = null, lastExit = null; // the open gate you must run to (null = all c
 let coins = 0, coinAt = -9;       // your money this run, and when the last coin came in (the counter pops)
 let stageLog = { coins: 0, minis: 0, openAt: 0 }; // this stage: coins picked up, mini-bosses beaten, when the gate opened
 let room = null;   // while you are backstage: { clock, picked, upgraded, inShrine, inShop, stock, rerolls }; see enterRoom()
+let runTime = 0; // seconds played on the maps before this one; `time` starts at 0 on each map
+const totalTime = () => runTime + time;
+let calm = null; // after a boss: { t: seconds since it fell, boss: its name }, until the next stage starts. Nothing can hurt you then
 let orbs = { fire: 0, water: 0, air: 0, earth: 0 }; // orb upgrades bought this run, by element; see ORB
 let bought = {};   // how many of each shop item you have bought this run
 let zones = [], timers = [], pickerQueue = [];
@@ -730,7 +745,8 @@ try {
 
 function makeMember(id, skill) { return { id, skill, skillCd: 0, cdLeft: rand(0, 0.5) }; }
 
-function startRun(starterId, mapId) {
+function startRun(starterId, mapId = RUN[0], forRecord = mapId === RUN[0]) {
+  counts = forRecord;
   starter = starterId; map = mapId; arena = ARENAS[mapId] || null;
   const start = arena ? arenaStart(arena) : { x: 0, y: 0 };
   player = { cls: CLASSES.wizard, x: start.x, y: start.y, r: 12, hp: 100, maxHp: 100, speed: 170, level: 1, xp: 0, hurtCd: 0,
@@ -739,7 +755,7 @@ function startRun(starterId, mapId) {
   team = [makeMember(starterId, TIERS[SPECIES[starterId].type][0])];
   enemies = []; shots = []; pickups = []; texts = []; effects = []; zones = []; timers = []; pickerQueue = []; parts = []; marks = []; quake = { amp: 0, at: -1e9 }; freezeUntil = 0; clearFoeAttacks();
   stats = { power: 1, haste: 1, range: 1, multishot: 1, pierce: 0, taken: 1, magnet: 1 }; // taken = share of the damage that gets through
-  time = 0; boss = null; exit = lastExit = null; coins = 0; coinAt = -9; room = null; bought = {}; orbs = { fire: 0, water: 0, air: 0, earth: 0 };
+  time = 0; boss = null; calm = null; runTime = 0; exit = lastExit = null; coins = 0; coinAt = -9; room = null; bought = {}; orbs = { fire: 0, water: 0, air: 0, earth: 0 };
   tide = TIDE[1]; sharks = [];
   poolSalt = Math.floor(random() * 2 ** 31); // a new pool layout each run
   wind = { next: WIND_EVERY, left: 0, vx: 0, vy: 0 };
@@ -749,8 +765,8 @@ function startRun(starterId, mapId) {
 
 function startWave(n) {
   if (room) { room = null; arena = ARENAS[map]; clearField(); Object.assign(player, arenaStart(arena)); } // out of the corridor
-  wave = n; waveTime = 0; spawnTimer = 0.5; exit = null; stageLog = { coins: 0, minis: 0, openAt: 0 };
-  state = 'PLAYING';
+  wave = n; waveTime = 0; spawnTimer = 0.5; exit = null; calm = null; stageLog = { coins: 0, minis: 0, openAt: 0 };
+  state = 'PLAYING'; reached();
   sfx('wavestart');
   if (arena?.sea) stageSharks(n);
   if (n === lastWave()) {
@@ -767,7 +783,7 @@ function startBreak() {
   state = 'WAVE_BREAK';
   breakLeft = BREAK_LENGTH;
   enemies = []; shots = []; clearFoeAttacks();
-  player.hp = Math.min(player.maxHp, player.hp + player.maxHp * 0.3);
+  player.hp = calm ? player.maxHp : Math.min(player.maxHp, player.hp + player.maxHp * 0.3);
   if (arena) { banner = null; openStageCard(); } // the card says it all
   else { showBanner(`Wave ${wave} cleared! +30% HP`); openReward(); }
 }
@@ -784,23 +800,54 @@ function clearField() { // moving to another place: nothing on the ground or in 
   zones = []; timers = []; marks = []; pickups = []; shots = []; effects = []; parts = []; texts = []; player.dashLeft = 0; sharks = []; clearFoeAttacks();
 }
 function leaveStage() { // through the gate: the swarm and any coins still on the floor are left behind
-  clearField(); startBreak(); enterRoom();
+  clearField(); startBreak(); enterLookout() || enterRoom();
+}
+
+// ---------- One run: a boss falls, it goes quiet, and the way to the next map opens ----------
+const CALM = { fall: 1, wait: 2.5 };     // seconds in which the other monsters fall, and then nothing at all before the gate opens
+const BOSS_BONUS = 40;                   // coins on the card after a boss
+const nextMap = () => { const next = RUN[RUN.indexOf(map) + 1]; return RUN.includes(map) && ARENAS[next] ? next : null; };
+
+function bossDown() { // the war is over here: its monsters fall one after another, nearest to the boss first
+  calm = { t: 0, boss: bossName('The giant') };
+  enemies = enemies.filter(e => e !== boss).sort((a, b) => Math.hypot(a.x - boss.x, a.y - boss.y) - Math.hypot(b.x - boss.x, b.y - boss.y));
+  enemies.forEach((e, i) => { e.fallAt = (i + 1) / enemies.length * CALM.fall; stopLunge(e); if (e.mode !== 'chase') e.mode = 'chase'; });
+  boss = null; banner = null; shots = []; zones = []; timers = []; sharks = []; clearFoeAttacks();
+  player.hp = Math.max(1, player.hp); // you fell together: you still live
+}
+function calmStep(dt) {
+  const was = calm.t; calm.t += dt;
+  for (const e of enemies) if (e.hp > 0 && calm.t >= e.fallAt) { e.hp = 0; deathLook(e, { vx: e.x - player.x, vy: e.y - player.y }); }
+  if (was >= CALM.fall + CALM.wait || calm.t < CALM.fall + CALM.wait) return;
+  if (!nextMap()) return endRun(true);
+  const far = g => Math.hypot(g.x - player.x, g.y - player.y);
+  exit = lastExit = arena.gates.reduce((a, b) => far(b) < far(a) ? b : a);
 }
 
 // ---------- Backstage: a corridor between stages with the element shrine, the shop and the door ----------
 // `arena` points at the corridor while you are in it, and `exit` at the place to go next, for the arrow.
+function enterLookout() { // after a boss: the cliff path first, if there is a view for this map. Says whether there is.
+  const scene = calm && ARENAS.lookout?.views[map]; if (!scene) return false;
+  room = { clock: time, view: scene, since: time }; arena = ARENAS.lookout; exit = arena.gates[0];
+  Object.assign(player, arenaStart(arena), { dirX: 1, dirY: 0 }); return true;
+}
 function enterRoom() {
   room = { clock: time, picked: false, upgraded: false, inShrine: false, inShop: false, stock: null, rerolls: 0 };
   arena = ARENAS.backstage; exit = arena.shrine;
   Object.assign(player, arenaStart(arena));
 }
 function updateRoom() { // what are you standing on?
+  if (room.view) { if (touches(player, exit)) { time = room.clock; clearField(); enterRoom(); } return; } // the end of the cliff path
   if (!room.picked) { if (touches(player, arena.shrine)) { room.picked = true; exit = arena.shop; openReward(); } return; }
   const wasShrine = room.inShrine; room.inShrine = touches(player, arena.shrine);
   if (room.inShrine && !wasShrine && !room.upgraded) openOrbs(); // right after the free element, and whenever you step back on, until you buy one
   const was = room.inShop; room.inShop = touches(player, arena.shop);
   if (room.inShop && !was) { exit = arena.gates[0]; openShop(); }
-  if (touches(player, arena.gates[0])) { time = room.clock; coinAt = -9; startWave(wave + 1); } // the clock goes back: time in here doesn't make monsters tougher
+  if (touches(player, arena.gates[0])) {
+    time = room.clock; coinAt = -9; // the clock goes back: time in here doesn't make monsters tougher
+    if (!calm) return startWave(wave + 1);
+    runTime += time; time = 0; map = nextMap(); lastExit = null; tide = TIDE[1]; startWave(1); // everything you have comes along
+  }
 }
 const priceOf = item => Math.round(item.cost * (1 + SHOP.rise * (bought[item.name] || 0)));
 function forSale(name, text, cost, buy, again, no) { // one thing to buy in a popup, which then runs `again`; no = why you can't have it, if there is a reason
@@ -847,11 +894,12 @@ function stageRewards(stage, minis, seconds) { // the bonuses you earned, as [te
   if (seconds <= BONUS.quickTime) out.push([`Quick escape (${Math.ceil(seconds)}s)`, BONUS.quick]);
   return out;
 }
+const quietTitle = () => `The ${MAPS[map].name} is quiet`;
 function openStageCard() { // pays the bonuses, shows the sum, then you walk the corridor
-  const bonuses = stageRewards(wave, stageLog.minis, time - stageLog.openAt);
+  const bonuses = calm ? [[`${calm.boss} beaten`, BOSS_BONUS]] : stageRewards(wave, stageLog.minis, time - stageLog.openAt);
   for (const [, n] of bonuses) coins += n;
   const row = ([text, n], cls = '') => `<div class="${cls}"><span>${text}</span><span>${n}</span></div>`;
-  openPicker(`${MAPS[map].name} ${wave}/${STAGES}: stage complete!`, [{ name: 'Continue', text: 'You heal 30% HP. Next: follow the carpet', apply: () => {} }],
+  openPicker(calm ? quietTitle() : `${MAPS[map].name} ${wave}/${STAGES}: stage complete!`, [{ name: 'Continue', text: calm ? 'You are fully healed. Next: walk on' : 'You heal 30% HP. Next: follow the carpet', apply: () => {} }],
     row(['Coins collected', stageLog.coins]) + bonuses.map(b => row([b[0], '+' + b[1]])).join('') + row(['Your coins', coins], 'total'));
 }
 
@@ -944,7 +992,7 @@ function skillOptions(type, others) {
 }
 
 function openReward() {
-  openPicker(`${arena ? `${MAPS[map].name} ${wave}/${STAGES}` : `Wave ${wave}`} cleared! Pick an element`, TYPES.map(t => ({
+  openPicker(`${calm ? `${quietTitle()}.` : `${arena ? `${MAPS[map].name} ${wave}/${STAGES}` : `Wave ${wave}`} cleared!`} Pick an element`, TYPES.map(t => ({
     name: `<span style="color:${TYPE_COLOR[t]}">${t.toUpperCase()}</span>`, text: `You also fire ${t} shots`,
     apply: () => team.length < MAX_TEAM ? pickSkill(t, team.length) : askReplace(t),
   })));
@@ -1059,7 +1107,7 @@ const RING = { max: 180, speed: 220, width: 10, dmg: 0.8 }; // an evolved slam: 
 const TRAIL = { r: 14, gap: 18, life: 2, dmg: 0.5 };         // an evolved leap drops a fire every `gap` px
 const LUNGE_BREAK = 200;  // a push at least this strong cancels a wind-up
 const SEA_SPIT = 0.5;      // on the beach a water shot hurts this many times as much: every monster there spits, from out of your reach
-const SEA_HIT = 0.5;       // and every normal monster there hits this many times as hard: its attacks, the water and the sharks come together (bot: 22 of 40 won; at 1, with an easier boss, 3 of 20)
+const SEA_HIT = 1;         // and every normal monster there hits this many times as hard (1 = as on the other maps; it was 0.5 when you could start here with nothing). Lower it first when the Sea is too hard
 const MAX_ATTACKERS = 6;  // at most this many shoot, swoop or slam at once; leaps and mini-bosses don't count
 const PACK = { size: 2, range: 120, delay: 0.15 }; // when a fire monster leaps, this many others this close leap just after it
 
@@ -1327,7 +1375,7 @@ function bossFace(e) { // where Cindermane or Tidemaw looks: at you, but once it
   return Math.atan2(player.y - e.y, player.x - e.x);
 }
 function hurtPlayer(dmg, big = false) { // every hit from a monster goes through here; false if you were safe
-  if (player.hurtCd > 0 || player.dashLeft > 0) return false;
+  if (calm || player.hurtCd > 0 || player.dashLeft > 0) return false;
   dmg *= (player.armorLeft > 0 ? ARMOR_TAKEN : 1) * stats.taken;
   player.hp -= dmg; player.hurtCd = 0.5; player.hurt = 0.35;
   shake(big ? 9 : 5); freeze(0.06); sfx('hurt', 0.5); burst(player.x, player.y, ['#ff5a4a', '#a01818'], 10, 200);
@@ -1351,7 +1399,7 @@ function spawnPair(id) { // Lumibells come two by two, side by side; the second 
 
 function spawnMini() { // a stage's mini-boss: big and tough, with its own health bar; a Gloamlure at the Sea, elsewhere evolved on maps that have evolved monsters
   const id = arena?.sea ? 'gloamlure' : pickSpawnSpecies(), e = spawnEnemy(evolvedChance().some(c => c > 0) && SPECIES[id].evolvesTo || id);
-  e.mini = true; e.hp = e.maxHp = SPECIES[e.id].hp * (1 + time / 90) * MINI.hp;
+  e.mini = true; e.hp = e.maxHp = SPECIES[e.id].hp * (1 + time / 90) * MINI.hp * MAPS[map].tough;
   e.r *= MINI.r; e.dmg *= MINI.dmg; e.speed = MINI.speed;
   showBanner(`A huge ${SPECIES[e.id].name} is coming!`); sfx('growl', 0.5);
 }
@@ -1362,7 +1410,7 @@ function spawnEnemy(id, isBoss = false) {
   const s = SPECIES[id];
   let x = player.x + Math.cos(ang) * dist, y = player.y + Math.sin(ang) * dist;
   if (arena) ({ x, y } = arenaSpawnPoint(arena, view(), viewW(), viewH(), s.r * (isBoss ? 3 : MINI.r)));
-  const hp = s.hp * (1 + time / 90) * (isBoss ? BOSS_HP_MULT * (BOSSES[map]?.hp || 1) : (TOUGH[s.type] || 1) * (wave === 1 ? WAVE1_HP : 1) * (arena ? STAGE_HP[wave] : 1));
+  const hp = s.hp * (1 + time / 90) * (isBoss ? BOSS_HP_MULT * (BOSSES[map]?.hp || 1) * MAPS[map].bossTough : MAPS[map].tough * (TOUGH[s.type] || 1) * (wave === 1 ? WAVE1_HP : 1) * (arena ? STAGE_HP[wave] : 1));
   const e = { id, boss: isBoss, x, y, born: time,
               r: s.r * (isBoss ? 3 : 1), hp, maxHp: hp,
               speed: isBoss ? 45 : (rand(55, 85) + time / 10) * (wave === 1 ? WAVE1_SPEED : 1) * PACE[s.type],
@@ -1431,7 +1479,7 @@ function update(dt) {
   player.hurtCd -= dt; player.dashCd -= dt; player.armorLeft -= dt; player.lavaCd -= dt;
 
   // Lava burns you while you stand in it; dashing over it is safe. Enemies don't mind it.
-  if (player.dashLeft <= 0 && player.lavaCd <= 0 && inLava(player.x, player.y)) {
+  if (!calm && player.dashLeft <= 0 && player.lavaCd <= 0 && inLava(player.x, player.y)) {
     player.hp -= LAVA_DAMAGE * stats.taken; player.lavaCd = LAVA_TICK;
     addText(player.x, player.y - 20, '-' + Math.round(LAVA_DAMAGE * stats.taken), '#f93', 0.5);
   }
@@ -1453,7 +1501,7 @@ function update(dt) {
   }
   zones = zones.filter(z => z.life > 0);
 
-  if (state === 'PLAYING') {
+  if (state === 'PLAYING' && !calm) {
     spawnTimer -= dt;
     if (spawnTimer <= 0 && enemies.length < 300) {
       const id = pickSpawnSpecies(), pair = SPECIES[id].style === 'bubble'; if (pair) spawnPair(id); else spawnEnemy(id);
@@ -1516,7 +1564,8 @@ function update(dt) {
 
   // Enemies chase; touching them hurts
   for (const e of enemies) {
-    if (e.hp <= 0) continue;
+    e.flash -= dt;
+    if (e.hp <= 0 || calm) continue; // in the quiet they only stand there, until they fall
     const stunned = time < e.stunUntil; // earth stun: it can still be pushed, but it doesn't walk, lunge or hurt you
     const slow = stunned ? 0 : time < e.slowUntil ? e.slowBy : 1; // water slow: it walks, winds up and lunges in slow motion
     let { speed, ang: a } = attackStep(e, dt * slow);
@@ -1539,7 +1588,6 @@ function update(dt) {
     }
     if (arena && !inAir(e)) pushOutOfSolid(arena, e); // enemies walk round walls and landmarks, but straight over lava
     if (bossRow(e)) { e.pace = speed; e.walked += Math.hypot(e.x - fromX, e.y - fromY); e.face = bossFace(e); } // for its picture
-    e.flash -= dt;
     if (stunned || e.dizzy || inAir(e) || (e.attack === 'slide' && e.mode !== 'chase' && e.hits) || !circlesHit(e, player)) continue; // one slide hurts you once, also while it rests on top of you
     if (!hurtPlayer(e.dmg, e.boss)) continue;
     if (sliding) e.hits++;
@@ -1566,7 +1614,8 @@ function update(dt) {
   texts = texts.filter(t => t.life > 0);
   if (banner) banner.life -= dt;
 
-  if (boss && boss.hp <= 0) return endRun(true);
+  if (boss && boss.hp <= 0) return arena ? bossDown() : endRun(true);
+  if (calm && !room && !exit) calmStep(dt);
   if (player.hp <= 0) player.revive === 'ready' ? useRevive() : endRun(false);
 }
 
@@ -1604,7 +1653,7 @@ function deathLook(e, p) { // the body is thrown back and breaks up, and leaves 
 }
 
 function dropLoot(e) {
-  if (e.boss || exit && !e.mini) return; // once the gate is open the swarm gives nothing, so staying behind is no way to farm
+  if (calm || e.boss || exit && !e.mini) return; // once the gate is open the swarm gives nothing, so staying behind is no way to farm
   const evolved = !SPECIES[e.id].evolvesTo;
   const xp = e.mini ? MINI.xp : (evolved ? 3 : 1) * (arena ? STAGE_PAY[wave] : 1);
   if (arena) { player.xp += xp; dropCoins(e, evolved); } // no gems here: XP comes at once, update() opens the level-up
@@ -1640,7 +1689,8 @@ function draw() {
   const puffs = [...enemies.flatMap(breathPuffs), ...enemies.flatMap(jetPuffs), ...hazards.flatMap(wavePuffs)]; // the parts of the bosses' skills that fly
   const deep = typeof fx3d !== 'undefined' && fx3d.collect({ time, shots, zones, effects, enemies, puffs, calm: !strongFx }, lens); // false = no 3D: use the flat sprites
 
-  if (arena) { drawArenaFloor(VW, VH); if (room) drawPads(); else if (exit) drawExit(exit); }
+  if (room?.view) paintLookout(VW, VH);
+  else if (arena) { drawArenaFloor(VW, VH); if (room) drawPads(); else if (exit) drawExit(exit); }
   else { // Background grid so movement is visible
     ctx.strokeStyle = MAPS[map].grid; ctx.lineWidth = 1;
     const g = 64, x0 = Math.floor((player.x - VW / 2) / g) * g, y0 = Math.floor((player.y - VH / 2) / g) * g;
@@ -1685,13 +1735,15 @@ function draw() {
   const standing = [{ y: player.y + 16, draw: () => drawPlayer(1) }];
   const shows = (e, edge) => Math.abs(e.x - cam.x) < VW / 2 + edge && Math.abs(e.y - cam.y) < VH / 2 + edge; // edge = how far its picture reaches from its middle
   for (const e of enemies) if (shows(e, bossRow(e) ? 270 : 90)) { standing.push({ y: inAir(e) ? Infinity : bossRow(e) ? bossFoot(e) : e.y + e.r, draw: () => drawEnemy(e) }); glowAt(e.x, e.y + e.r, e.r * 2.6, TYPE_COLOR[SPECIES[e.id].type], 0.3); } // a faint glow at its feet shows its element
-  if (arena) standing.push(...arenaTops(VW, VH));
+  if (arena && !room?.view) standing.push(...arenaTops(VW, VH));
   standing.sort((a, b) => a.y - b.y);
   for (const o of standing) o.draw();
 
-  drawLight(VW, VH, pools, deep);
-  if (arena?.sea) drawLanterns(); else if (arena && strongFx) drawEmbers(VW, VH);
-  if (room) drawRoomLights();
+  if (!room?.view) { // the cliff has its own evening light
+    drawLight(VW, VH, pools, deep);
+    if (arena?.sea) drawLanterns(); else if (arena && strongFx) drawEmbers(VW, VH);
+    if (room) drawRoomLights();
+  }
   for (let i = 0; i < team.length; i++) { const o = orbAt(i); glowAt(o.x, o.y, o.r * 4.5, ORB_COLOR[SPECIES[team[i].id].type], o.near ? 0.8 : 0.45); }
   drawPlayer(0.45); // a see-through copy on top, so you never lose him in a crowd or behind a rock
 
@@ -1744,6 +1796,7 @@ function draw() {
   ctx.globalAlpha = 1;
   ctx.restore();
 
+  if (room?.view) return drawLookoutWords(W, H); // no HUD here
   if (arena && strongFx) drawEdgeBlur(W, H);
   drawVignette(W, H);
   drawHud(W, H);
@@ -2244,7 +2297,31 @@ function drawRoomLights() { // on top of the darkness: a sign over each place, a
   glowAt(shop.x, shop.y - 120, 90, '#ffb347', 0.35);
   sign(shrine, shrine.y - shrine.h / 2 - 112, room.upgraded ? 'Orb upgraded' : room.picked ? 'Upgrade an orb' : 'Pick an element', '#d9ccff');
   sign(shop, shop.y - shop.h / 2 - 106, 'Shop', '#ffd04a');
-  sign({ x: door.x - 24 }, door.y - door.h / 2 - 14, wave < STAGES ? `Stage ${wave + 1}` : 'Boss', room.picked ? '#bff0ff' : '#998');
+  sign({ x: door.x - 24 }, door.y - door.h / 2 - 14, calm ? MAPS[nextMap()].name : wave < STAGES ? `Stage ${wave + 1}` : 'Boss', room.picked ? '#bff0ff' : '#998');
+}
+// The cliff walk after a boss. maps/lookout.js draws the view in a small picture; here it is put into the world, in step with the path.
+const lookoutPic = document.createElement('canvas');
+const lookoutLeft = VW => Math.floor((cam.x - VW / 2) / arena.pixel); // how far the view has moved along the path, in the picture's own pixels
+function paintLookout(VW, VH) {
+  const P = arena.pixel, off = lookoutLeft(VW), w = Math.ceil(VW / P) + 1, h = Math.ceil(arena.h / P);
+  if (lookoutPic.width !== w || lookoutPic.height !== h) { lookoutPic.width = w; lookoutPic.height = h; }
+  room.view.paint(lookoutPic.getContext('2d'), w, h, off, time);
+  ctx.drawImage(lookoutPic, off * P, 0, w * P, h * P);
+}
+function villageOnScreen() { // the middle of the village in screen pixels
+  const VW = viewW(), P = arena.pixel, [x, y] = arena.village(Math.ceil(VW / P) + 1, lookoutLeft(VW));
+  return [(x * P + lookoutLeft(VW) * P - cam.x) * zoom + canvas.width / 2, (y * P - cam.y) * zoom + canvas.height / 2];
+}
+function drawLookoutWords(W, H) { // the arrow, the line that comes and goes, and a fade from and to black
+  const k = player.x / arena.w, seen = Math.max(0, Math.min(1, (k - 0.3) * 12, (0.82 - k) * 12));
+  drawArrow(W, H);
+  if (seen) {
+    ctx.globalAlpha = seen; ctx.textAlign = 'center'; ctx.font = `600 ${Math.max(16, Math.min(W / 45, H / 24))}px Georgia, serif`;
+    ctx.lineWidth = 5; ctx.strokeStyle = '#120a18'; ctx.fillStyle = '#ffe9cf'; ctx.strokeText(room.view.line, W / 2, H * 0.14); ctx.fillText(room.view.line, W / 2, H * 0.14);
+  }
+  const dark = Math.max(0, 1 - (time - room.since) / 0.6, (k - 0.95) / 0.035);
+  if (dark) { ctx.globalAlpha = Math.min(1, dark); ctx.fillStyle = '#07050a'; ctx.fillRect(0, 0, W, H); }
+  ctx.globalAlpha = 1;
 }
 function drawArrow(W, H) { // circles you and points at the open gate, until you are close enough to see it
   const dx = exit.x - player.x, dy = exit.y - player.y;
@@ -2681,7 +2758,7 @@ function drawHud(W, H) {
   bar(16, 16, 220, 14, player.hp / player.maxHp, '#e33', `HP ${Math.max(0, Math.ceil(player.hp))}/${player.maxHp}`);
   bar(16, 36, 220, 10, player.xp / xpNeeded(player.level), '#7ef', '');
   ctx.textAlign = 'left'; ctx.font = '14px system-ui'; ctx.fillStyle = '#eee';
-  const waveInfo = arena ? (wave < lastWave() ? `${MAPS[map].name} ${wave}/${STAGES}` : `${MAPS[map].name} BOSS`)
+  const waveInfo = arena ? (wave < lastWave() ? `${MAPS[map].name} ${wave}/${STAGES}` : calm ? MAPS[map].name : `${MAPS[map].name} BOSS`)
     : wave < WAVES ? `Wave ${wave}/${WAVES - 1}  ${fmtTime(Math.max(0, WAVE_LENGTH - waveTime))} left` : 'BOSS WAVE';
   ctx.fillText(`Lv ${player.level}   ${waveInfo}   Team ${team.length}/${MAX_TEAM}   Aim: ${mouseAim ? 'mouse' : 'auto'} (M)   Sound: ${muted ? 'off' : 'on'} (N)   Shake: ${strongFx ? 'on' : 'off'} (K)`, 16, 66);
   team.forEach((m, i) => {
@@ -2716,7 +2793,7 @@ function drawHud(W, H) {
     ctx.strokeText(text, W / 2, 44); ctx.fillText(text, W / 2, 44);
   }
 
-  if (room && exit) drawArrow(W, H);
+  if ((room || calm) && exit) drawArrow(W, H);
   if (arena) { // your coins, top right; the number swells when one comes in
     const pop = Math.max(0, 1 - (time - coinAt) / 0.2), text = String(coins);
     ctx.textAlign = 'right'; ctx.font = `bold ${22 + 5 * pop}px system-ui`; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.fillStyle = '#ffd04a';
@@ -2755,67 +2832,32 @@ function setOverlay(id) {
 
 function showTitle() {
   state = 'TITLE';
-  const n = progress.unlocked.length;
-  document.getElementById('record').textContent = n ? `Maps opened by wins: ${n}/${Object.keys(MAPS).length}` : 'No wins yet.';
+  document.getElementById('record').textContent = recordLine();
   const box = document.getElementById('starters');
   box.innerHTML = '';
   for (const id of BASE_FORMS) {
     const s = SPECIES[id];
     const b = document.createElement('button');
     b.innerHTML = `<b style="color:${TYPE_COLOR[s.type]}">${s.type.toUpperCase()}</b>${s.name}<br>damage ${s.atk}, every ${s.cd}s<br>W: ${SKILLS[TIERS[s.type][0]].name}`;
-    b.onclick = () => showMaps(id);
+    b.onclick = () => startRun(id);
     box.appendChild(b);
   }
   setOverlay('title');
   box.firstChild.focus();
 }
 
-const isOpen = (mapId, type) => mapId === neutralMap(type) || progress.unlocked.includes(mapId);
-
-function showMaps(starterId) {
-  const type = SPECIES[starterId].type;
-  const box = document.getElementById('mapList');
-  box.innerHTML = '';
-  for (const id in MAPS) {
-    const m = MAPS[id], r = progress.records[id];
-    const b = document.createElement('button');
-    const open = isOpen(id, type);
-    b.disabled = !open;
-    b.innerHTML = `<b style="color:${TYPE_COLOR[m.type]}">${m.name}</b>${m.type} home` +
-      `<br>${typeMult(type, m.type) > 1 ? 'you are strong here' : typeMult(type, m.type) < 1 ? 'you are weak here' : 'neutral for you'}` +
-      `<br>${!open ? 'Locked: win to unlock' : r ? `Wins ${r.wins}, best ${fmtTime(r.bestTime)}` : 'Not won yet'}`;
-    b.onclick = () => startRun(starterId, id);
-    box.appendChild(b);
-  }
-  setOverlay('maps');
-  box.querySelector('button:not([disabled])').focus();
-}
-document.getElementById('mapsBack').onclick = showTitle;
-
-// A win opens one random locked map (shared by all elements).
-function unlockRandomMap() {
-  const locked = Object.keys(MAPS).filter(id => !isOpen(id, SPECIES[starter].type));
-  if (!locked.length) return null;
-  const id = pick(locked);
-  progress.unlocked.push(id);
-  return id;
-}
-
 function endRun(won) {
   state = won ? 'VICTORY' : 'GAME_OVER';
-  let opened = null;
-  if (won) {
-    const r = progress.records[map] || (progress.records[map] = { wins: 0, bestTime: null });
-    r.wins++;
-    if (r.bestTime === null || time < r.bestTime) r.bestTime = time;
-    opened = unlockRandomMap();
-    save(MAPS_KEY, progress);
+  if (won && counts) {
+    record.wins++;
+    if (record.bestTime === null || totalTime() < record.bestTime) record.bestTime = totalTime();
+    saveRecord();
   }
   document.getElementById('endTitle').textContent = won ? 'Victory!' : 'Game over';
   document.getElementById('summary').textContent =
-    (won ? `You beat ${bossName('the giant')} on the ${MAPS[map].name} in ${fmtTime(time)} at level ${player.level}.` +
-           (opened ? ` New map unlocked: ${MAPS[opened].name}!` : '')
-         : `You fell on the ${MAPS[map].name} in ${arena ? 'stage' : 'wave'} ${wave} after ${fmtTime(time)}, at level ${player.level}.`);
+    (won ? `You beat ${calm ? calm.boss : bossName('the giant')} on the ${MAPS[map].name} in ${fmtTime(totalTime())} at level ${player.level}.` +
+           (RUN.includes(map) ? ' The war is not over: more maps are coming.' : '')
+         : `You fell on the ${MAPS[map].name} in ${arena ? 'stage' : 'wave'} ${wave} after ${fmtTime(totalTime())}, at level ${player.level}.`);
   setOverlay('gameover');
   document.getElementById('again').focus();
 }
@@ -2832,24 +2874,34 @@ function frame(now) {
 }
 
 // ---------- Test hook: lets a script (or Claude) seed, freeze, step and inspect the game without a person ----------
-// In the browser console: game.pause(); game.seed(1); game.start('emberkit'); game.skipToWave(5); game.step(60)
+// In the browser console: game.pause(); game.seed(1); game.start('emberkit'); game.skipToWave(4); game.step(60), or game.arrive('emberkit') for the way into the Sea
+const ARRIVE = { level: 19, coins: 170, time: 394 }; // what the test bot has on average after the Volcano
 window.game = {
   ATTACKS, MINI, BOSSES, SHARK, fireReach, jetReach, laneLength,
   seed: n => { rngState = n >>> 0; },
-  start: (starterId, mapId = neutralMap(SPECIES[starterId].type)) => startRun(starterId, mapId),
+  start: (starterId, mapId) => startRun(starterId, mapId),
+  arrive(starterId) { // start in the corridor before the Sea, as strong as a player who beat the Volcano
+    startRun(starterId, RUN[0], false);
+    const cards = () => { while (state === 'LEVEL_UP') chooseUpgrade(pick(currentChoices.map((u, i) => i).filter(i => !currentChoices[i].off))); };
+    while (player.level < ARRIVE.level) { gainXp(xpNeeded(player.level) - player.xp); cards(); }
+    while (team.length < MAX_TEAM) { openReward(); cards(); }
+    player.hp = player.maxHp; coins = ARRIVE.coins; time = ARRIVE.time; wave = lastWave(); banner = null;
+    calm = { t: CALM.fall + CALM.wait, boss: BOSSES[map].name }; clearField(); enterRoom();
+  },
   pause: (on = true) => { paused = on; },
   step(frames = 1, dt = 1 / 60) { // advance exactly `frames` updates; stops early at a level-up or the end
     for (let i = 0; i < frames && (state === 'PLAYING' || state === 'WAVE_BREAK'); i++) update(dt);
     return state;
   },
   skipToWave(n) { // jump ahead, with the clock moved on so enemies are as tough as they would be by then
+    counts = false; n = Math.min(n, lastWave());
     enemies = []; shots = []; clearFoeAttacks(); time = (n - 1) * (waveLength() + BREAK_LENGTH);
     startWave(n);
   },
   // Live objects, for reading: change them only to set up a test on purpose.
-  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, foeShots, hazards, pickups, coins, boss, exit, stats, orbs, progress, tide, sharks,
+  peek: () => ({ calm, state, resumeState, wave, waveTime, time, map, player, team, enemies, foeShots, hazards, pickups, coins, boss, exit, stats, orbs, record, tide, sharks, room, runTime,
                  choices: state === 'LEVEL_UP' ? currentChoices.map(u => u.name) : null }),
-  isOpen, inPool, inSea, inLava: (x, y) => inLava(x, y), solidAt: (x, y) => !!arena && solidAt(arena, x, y), arenaSize: () => arena && { w: arena.w, h: arena.h }, SPECIES, SKILLS, MAPS, BASE_FORMS, MAX_TEAM,
+  inPool, inSea, inLava: (x, y) => inLava(x, y), solidAt: (x, y) => !!arena && solidAt(arena, x, y), arenaSize: () => arena && { w: arena.w, h: arena.h }, SPECIES, SKILLS, MAPS, BASE_FORMS, MAX_TEAM,
 };
 
 showTitle();
