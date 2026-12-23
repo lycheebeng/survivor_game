@@ -2,6 +2,21 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-23: The Sea is a beach that floods, with sharks (part 1 of 3)
+- **What** (`index.html`): the Sea is now a closed arena like the Volcano: a wrecked ship, plank roads, 4 gates (`maps/sea.js`).
+  - **Tide:** the water rises with every stage (`TIDE` `:333`). In water you walk at 60%.
+  - **Sharks:** 3, 5, then 7 fins (`SHARK` `:368`). In the water one swims at you and a ring follows you; it stands still for the last 0.3 s, then bites for 20 HP (`:404`). Sand and planks are safe. Monsters get bitten too, for half, and those kills pay you.
+  - **Look:** sand, water, ship and lanterns are drawn in code (`:1727`). You see through the ship while you are behind it (`:1889`).
+  - **Water shots** hurt half as much here (`SEA_SPIT` `:1006`).
+  - **Title screen:** the help now explains the Sea too (`:33`). A fresh reviewer found it still described the old one.
+- **Why:** you wanted fins in the sea that bite. The tide makes that danger grow, and the planks give you a choice: safe and long, or short and wet.
+- **Not yet:** the monsters are the old ones and the boss is still the giant. New sea monsters are part 2, the sea boss part 3; you see the art first.
+- **Checked:** arena tests 71/71, combat tests 106/106, `node tools/sim.js 5 1` 3/5 won, pictures without page errors. Drawing a crowded Sea costs about 1.3 times the Volcano.
+- **Balance:** the test bot learned to avoid water and sharks (`tools/sim.js`): 1 bite in 5 games instead of 12. It still won 0 of 10, because every monster spits from far away; with half the damage it wins 5 of 20 (the Volcano's 20 games: 12). The target for the finished Sea is 9 to 14. Sharks took about 23 HP from it and killed about 48 monsters per game.
+- **Also:** the arena tests run in 4 parts at once, both test files take part of a test name to run only those, and the check at the end of a turn may take 2 minutes (`.claude/`).
+- **Mistakes so far, written down:** 34 rules in the skill `game-dev-lessons` (`C:/Users/pc/.claude/skills/`, for all your games), and this game's traps in `CLAUDE.md`. Without the skill none of the 3 test helpers followed its top rules; with it, both did.
+- **Skills:** level-design and game-visuals (map and preview), brainstorming (the design), writing-plans and executing-plans (you approved the design), writing-skills (the mistakes), test-driven-development (tests first), verify (after the change).
+
 ## 2026-12-23: Cindermane is the Volcano's boss
 - **What** (`index.html`): a boss that stalks you and never uses the same skill twice in a row (`BOSSES` `:882`, `attackStep` `:1016`). Each warning shows the true size of the hit (`:1843`, `:1847`).
   - **Ember Pounce:** a circle follows you, then stops; it lands there (`:964`).

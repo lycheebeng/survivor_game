@@ -3,6 +3,8 @@
 // It steps out of the way of shots, leaps, swoops, slams and fires it can see, and dashes through rings.
 // It walks out of the three skills of the Volcano boss, Cindermane, once their warning has locked.
 // In the Volcano it dashes out of lava, and runs to the open gate when the stage timer ends.
+// At the Sea it likes dry sand and planks better than water, walks ashore when a shark it can see is after it,
+// and dashes out of a shark's ring once that stands still.
 // Usage: node tools/sim.js [runs=5] [seed=1]
 // Prints one line per run, then a summary. Exit code 1 if a run crashes, a self-check fails, or runs aren't repeatable.
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -47,6 +49,7 @@ function playRun(env, starter, seed) {
   const P = () => game.peek();
   const held = new Set();
   let lava = false; // set once the map is picked
+  const FEET = 20, wet = (x, y) => game.inSea(x, y + FEET); // like the game: you are in the sea when your feet are (never true on the other maps)
   function steer(dx, dy, sure = false) { // snap a wanted direction to the 8 arrow-key directions, pressing/releasing real keys
     const want = new Set();
     if (dx || dy) {
@@ -55,7 +58,8 @@ function playRun(env, starter, seed) {
         const { x, y } = P().player;
         const ahead = lava ? [10, 20, 30, 40, 50] : [50]; // the whole way, not just the end: lava can be narrower than 50px
         const dry = a => ahead.every(d => { const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; return !game.solidAt(px, py) && !(lava && game.inLava(px, py)); });
-        const turn = [0, 1, -1, 2, -2, 3, -3, 4].find(k => dry(o + k * Math.PI / 4));
+        const splash = k => wet(x + Math.cos(o + k * Math.PI / 4) * 50, y + Math.sin(o + k * Math.PI / 4) * 50) ? 1.5 : 0; // it turns one step to stay out of the water, not more
+        const turn = [0, 1, -1, 2, -2, 3, -3, 4].filter(k => dry(o + k * Math.PI / 4)).sort((a, b) => Math.abs(a) + splash(a) - Math.abs(b) - splash(b))[0];
         if (turn !== undefined) o += turn * Math.PI / 4;
       }
       const sx = Math.round(Math.cos(o)), sy = Math.round(Math.sin(o));
@@ -66,19 +70,24 @@ function playRun(env, starter, seed) {
     for (const k of want) if (!held.has(k)) { key(k, true); held.add(k); }
   }
   function wayOut({ x, y }, canDash) { // the angle to the nearest dry ground; with a dash ready, one that also lands (160px on) dry
-    const dry = (a, d) => { const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; return !game.inLava(px, py) && !game.solidAt(px, py); };
+    const dry = (a, d) => { const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; return !game.inLava(px, py) && !game.solidAt(px, py) && !wet(px, py); };
     const angles = [0, 1, 2, 3, 4, 5, 6, 7].map(k => k * Math.PI / 4), landing = angles.filter(a => dry(a, 160));
     for (let d = 16; d < 400; d += 16) for (const a of canDash && landing.length ? landing : angles) if (dry(a, d)) return a;
     return 0;
   }
   // When a gate opens, a player follows the arrow round the lava. The bot does it by numbering the tiles by steps to the gate.
+  // A tile under water counts as 4 steps, so it takes the planks unless wading is much shorter.
   let gate = null, steps = null; const T = 32;
   const walkable = (c, r) => !game.solidAt((c + 0.5) * T, (r + 0.5) * T) && !game.inLava((c + 0.5) * T, (r + 0.5) * T);
   function mapRoute(exit) {
-    gate = exit; steps = new Map(); const q = [];
-    const A = game.arenaSize(), add = (c, r, d) => { const k = c + ',' + r; if (c >= 0 && r >= 0 && c * T < A.w && r * T < A.h && !steps.has(k) && walkable(c, r)) { steps.set(k, d); q.push([c, r, d]); } };
+    gate = exit; steps = new Map(); const byStep = []; // byStep[d] = the tiles reached in d steps
+    const A = game.arenaSize(), add = (c, r, d) => { if (c >= 0 && r >= 0 && c * T < A.w && r * T < A.h && walkable(c, r)) (byStep[d] ??= []).push([c, r]); };
+    const next = (c, r, d) => add(c, r, d + (wet((c + 0.5) * T, (r + 0.5) * T) ? 4 : 1));
     for (let x = exit.x - exit.w / 2 + 16; x < exit.x + exit.w / 2; x += T) for (let y = exit.y - exit.h / 2 + 16; y < exit.y + exit.h / 2; y += T) add(Math.floor(x / T) + exit.inX, Math.floor(y / T) + exit.inY, 0);
-    for (let i = 0; i < q.length; i++) { const [c, r, d] = q[i]; add(c + 1, r, d + 1); add(c - 1, r, d + 1); add(c, r + 1, d + 1); add(c, r - 1, d + 1); }
+    for (let d = 0; d < byStep.length; d++) for (const [c, r] of byStep[d] || []) { // nearest first, so the first number a tile gets is its lowest
+      if (steps.has(c + ',' + r)) continue;
+      steps.set(c + ',' + r, d); next(c + 1, r, d); next(c - 1, r, d); next(c, r + 1, d); next(c, r - 1, d);
+    }
   }
   function runToGate(player, enemies) { // step to the neighbour tile nearest the gate, stepping round monsters in the way
     const c = Math.floor(player.x / T), r = Math.floor(player.y / T);
@@ -92,6 +101,8 @@ function playRun(env, starter, seed) {
     }
     if (best) steer(best[0], best[1], true); else steer(gate.x - player.x, gate.y - player.y);
   }
+  const seen = (player, p) => Math.abs(p.x - player.x) < 400 && Math.abs(p.y - player.y) < 300; // on the screen, which is 800 x 600 here
+  const inRing = (h, x, y) => Math.hypot(h.at.x - x, h.at.y - y - FEET) < game.SHARK.r + 6;
   function dodge(player, s, wx, wy) { // when an attack is coming: the best of the 8 directions (or standing still) for the next 0.6s, or null if nothing threatens
     // It uses only what is drawn on the screen. (wx, wy) is where it would walk anyway, and decides between equally safe ways.
     const dangers = []; // each says whether a spot is hit t seconds from now: true or false, or for a big area how bad it is, from 0 (safe) to 1
@@ -127,6 +138,10 @@ function playRun(env, starter, seed) {
       else if (!h.hit && gap > 0 && gap < 30 && player.dashCd <= 0) return { x: rx, y: ry, dash: true }; // a ring: dash through it, towards the middle
     }
     for (const b of s.foeShots) if (Math.hypot(b.x - player.x, b.y - player.y) < 200) dangers.push((x, y, t) => Math.hypot(b.x + b.vx * t - x, b.y + b.vy * t - y) < b.r + player.r + 6);
+    for (const h of s.sharks) if (h.state === 'warn' && seen(player, h.at)) { // a shark's ring bites only what stands in the water
+      const left = game.SHARK.warn - h.t;
+      dangers.push((x, y, t) => t >= Math.min(left, 0.5) - 0.05 && inRing(h, x, y) && wet(x, y));
+    }
     for (const e of s.enemies) {
       if (e.mode !== 'windup' && e.mode !== 'lunge') continue;
       const far = Math.hypot(e.x - player.x, e.y - player.y);
@@ -146,12 +161,13 @@ function playRun(env, starter, seed) {
         for (const hit of dangers) c += 2 * hit(x, y, t); // true counts as 1, false as 0
         for (const e of near) if (Math.hypot(e.x - x, e.y - y) < e.r + player.r + 6) c += 2; // no walking into another one
         if (game.solidAt(x, y) || lava && game.inLava(x, y)) c += 3;
+        if (wet(x, y)) c += 0.05; // slow, and there are sharks: enough to choose between two safe ways, no more
         if (c >= enough) return c;
       }
       return c;
     };
     const w = Math.hypot(wx, wy) || 1;
-    if (!dangers.length || !cost(wx / w, wy / w, 1)) return null; // where it was going is fine
+    if (!dangers.length || cost(wx / w, wy / w, 1) < 0.5) return null; // where it was going is fine
     let best = null, low = Infinity;
     for (let k = -1; k < 8; k++) {
       const dx = k < 0 ? 0 : Math.cos(k * Math.PI / 4), dy = k < 0 ? 0 : Math.sin(k * Math.PI / 4), liked = (dx * wx + dy * wy) / w * 0.5, c = cost(dx, dy, low + liked) - liked;
@@ -180,6 +196,12 @@ function playRun(env, starter, seed) {
       if (canDash && ['PLAYING', 'WAVE_BREAK'].includes(P().state)) { tap('q'); use.Q++; }
       continue;
     }
+    const hunters = wet(player.x, player.y) ? s.sharks.filter(h => h.prey === player && seen(player, h)) : []; // the fins coming for it; on dry ground they give up
+    if (player.dashCd <= 0 && hunters.some(h => h.state === 'warn' && h.t >= game.SHARK.warn - game.SHARK.lock && inRing(h, player.x, player.y))) { // the ring stands still now: dash out
+      if (s.exit) { if (gate !== s.exit) mapRoute(s.exit); runToGate(player, enemies); } else { const a = wayOut(player, true); steer(Math.cos(a), Math.sin(a), true); }
+      game.step(1); if (['PLAYING', 'WAVE_BREAK'].includes(P().state)) { tap('q'); use.Q++; }
+      continue;
+    }
     let ax = 0, ay = 0, near = 0, closest = Infinity;
     const keep = Math.min(...team.map(m => game.SPECIES[m.id].range)) * stats.range * 0.6; // stay inside the team's reach
     for (const e of enemies) {
@@ -188,10 +210,12 @@ function playRun(env, starter, seed) {
       if (d < keep) { near++; const w = 1 / Math.max(20, d) ** 2; ax += dx * w; ay += dy * w; }
     }
     // run from the crowd while circling, grab gems when calm, otherwise go find fights
-    const away = s.exit ? null : dodge(player, s, ax - ay * spin * 0.6, ay + ax * spin * 0.6);
+    const shore = hunters.length && !s.exit ? wayOut(player, false) : null; // a shark is after it: walk to the nearest dry ground
+    const away = s.exit ? null : shore !== null ? dodge(player, s, Math.cos(shore), Math.sin(shore)) : dodge(player, s, ax - ay * spin * 0.6, ay + ax * spin * 0.6);
     if (away && away.dash) { steer(away.x, away.y, true); game.step(1); if (P().state === 'PLAYING') { tap('q'); use.Q++; } continue; }
     if (away) steer(away.x, away.y, true);
     else if (s.exit) { if (gate !== s.exit) mapRoute(s.exit); runToGate(player, enemies); }
+    else if (shore !== null) steer(Math.cos(shore), Math.sin(shore), true);
     else if (near) {
       let fx = ax - ay * spin * 0.6, fy = ay + ax * spin * 0.6;
       const A = game.arenaSize();

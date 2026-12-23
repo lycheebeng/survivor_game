@@ -29,7 +29,8 @@
   <h1>Creature Survivors</h1>
   <p class="hint">Move with the arrow keys. Q dashes. You are a wizard: your book casts at the nearest enemy on its own. Each element you carry (up to 3) gives a skill<br>
     on W, E and R, aimed at the nearest enemy (press M to aim with the mouse instead, N to mute, K to turn off shake and flashes).<br>Enemies glow red before they leap at you: step aside or dash. After each wave, pick a new element and its skill:<br>
-    the next skill of that element, or a pair skill with an element you already have. Survive 4 waves, then beat the boss. In the Volcano: 3 stages of 2 minutes, and when the timer hits 0:00, run to the open gate. Pick up coins on the way: any left on the floor are lost. Spend them in the shop between stages.</p>
+    the next skill of that element, or a pair skill with an element you already have. Survive 4 waves, then beat the boss. In the Volcano and the Sea: 3 stages of 2 minutes, and when the timer hits 0:00, run to the open gate. Pick up coins on the way: any left on the floor are lost. Spend them in the shop between stages.<br>
+    At the Sea the water rises with every stage. Water slows you and sharks bite whoever stands in it; sand and wooden planks are safe.</p>
   <p id="record" class="hint"></p>
   <h2>Pick your element</h2>
   <div id="starters" class="cards"></div>
@@ -56,6 +57,7 @@
 <script src="fx3d.js"></script> <!-- the 3D look of the skills -->
 <script src="maps/backstage.js"></script>
 <script src="maps/volcano.js"></script> <!-- arena maps: plain scripts, so double-click still works -->
+<script src="maps/sea.js"></script>
 <script>
 // ---------- Data: the type chart and the species table (Type Object) ----------
 // The cycle: water beats fire, fire beats air, air beats earth, earth beats water.
@@ -188,7 +190,7 @@ const HOME_CHANCE = 0.6;    // share of spawns that are the map's own element
 // ---------- Stages: a map with an arena is played as timed stages instead of waves ----------
 // `wave` counts them (1, 2, 3, then 4 = the boss). At 0:00 a gate opens and you must run to it; see openExit().
 const STAGES = 3, STAGE_LENGTH = 120;        // seconds per stage
-const STAGE_EVOLVED = { volcano: [0, 0, 0, 0, 0] }; // chance of an evolved monster, by map and stage: the Volcano has none, later arenas mix them in
+const STAGE_EVOLVED = { volcano: [0, 0, 0, 0, 0], sea: [0, 0.1, 0.2, 0.3, 0.3] }; // chance of an evolved monster, by map and stage: the Volcano has none, later arenas mix them in
 const STAGE_HP = [0, 0.7, 0.14, 0.2, 0.6];      // monster HP times this, by stage: low in stage 2, where the crowd (SPAWN) grows faster than your damage cards
 const STAGE_PAY = [1, 1, 1.24, 1.5, 1];        // XP and coin chance of a kill times this, by stage: later stages pay more
 const MINI_AT = [[], [60], [60], [45, 80], []];  // when mini-bosses arrive (seconds into each stage)
@@ -303,13 +305,13 @@ function findPad(A, ch) { // the block of floor tiles marked ch, shaped like a g
   return { x: (c0 + w / 2) * T, y: (r0 + h / 2) * T, w: w * T, h: h * T, inX: -1, inY: 0 };
 }
 if (ARENAS.backstage) { const B = ARENAS.backstage; B.shrine = findPad(B, 'e'); B.shop = findPad(B, 's'); }
-else delete ARENAS.volcano; // an arena needs the room between its stages: without it, play the endless map
+else { delete ARENAS.volcano; delete ARENAS.sea; } // an arena needs the room between its stages: without it, play the endless maps
 function tileAt(A, x, y) { // the tile character under a point; outside the arena counts as wall
   const c = Math.floor(x / A.tile), r = Math.floor(y / A.tile);
   return r >= 0 && r < A.rows && c >= 0 && c < A.cols ? A.grid[r][c] : '#';
 }
 const arenaStart = A => ({ x: (A.start[0] + 0.5) * A.tile, y: (A.start[1] + 0.5) * A.tile }); // middle of the start tile
-const SOLID = '#GXCRAT'; // walls, gates, wall cracks, the crater, rock spires, the shrine and the shop stall block walking (shots fly over everything)
+const SOLID = '#GXCRATSP'; // walls, gates, wall cracks, the crater, rocks, the shrine, the shop stall, the ship and palms block walking (shots fly over everything)
 const solidAt = (A, x, y) => SOLID.includes(tileAt(A, x, y));
 let arena = null; // the arena of the map being played, or null on the endless maps
 function cameraFor(A, p, W, H) { // the world point at the middle of the screen: follows p, but stops at the arena's walls
@@ -319,12 +321,119 @@ function cameraFor(A, p, W, H) { // the world point at the middle of the screen:
 }
 let cam = { x: 0, y: 0 }; // what draw() used this frame
 const view = () => cameraFor(arena, player, viewW(), viewH()); // the middle of the screen, worked out fresh
-const inLava = (x, y, A = arena) => A ? tileAt(A, x, y) === '~' : MAPS[map]?.pool === 'lava' && inPool(x, y);
+const inLava = (x, y, A = arena) => A ? !A.sea && tileAt(A, x, y) === '~' : MAPS[map]?.pool === 'lava' && inPool(x, y);
 function arenaSpawnPoint(A, c, W, H, r) { // one of the 3 vents or cracks nearest to the screen that a body of radius r can use unseen (c = middle of the screen)
   const past = p => Math.max(Math.abs(p.x - c.x) - W / 2, Math.abs(p.y - c.y) - H / 2) - r * 1.7 - 12; // how far beyond the edge; sprites are 1.7x as big as the body
   const near = A.spawns.map(p => [past(p), p]).sort((a, b) => a[0] - b[0]), hidden = near.filter(n => n[0] > 0);
   const { x, y } = hidden.length ? pick(hidden.slice(0, 3))[1] : near.at(-1)[1];
   return { x: x + rand(-6, 6), y: y + rand(-6, 6) }; // a little spread, so two never stand on exactly the same spot
+}
+
+// ---------- The Sea: a beach that floods. The ground has a height (0 deep ... 3 always dry); all of it below `tide` is under water. ----------
+const TIDE = [0, 0.5, 1.5, 2.5, 2.5], TIDE_SPEED = 0.3; // how high the water stands in each stage, and how fast it rises (per second)
+const SEA_DOT = 3, SEA_BASE = { '~': 0, V: 0, '#': 0, G: 0, '1': 1, '2': 2, '.': 3, S: 3, P: 3 }; // one height per 3x3 pixels; each tile's height
+const FEET = 20; // you are in the water when your feet are, and they are this far below your middle
+let tide = TIDE[1];
+const seaHash = (x, y) => { let n = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263); n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 2 ** 32; };
+function seaNoise(x, y) { // smooth bumps from 0 to 1, always the same in the same place: they make the shores ragged
+  const c = Math.floor(x), r = Math.floor(y), u = x - c, v = y - r, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v);
+  return (seaHash(c, r) * (1 - a) + seaHash(c + 1, r) * a) * (1 - b) + (seaHash(c, r + 1) * (1 - a) + seaHash(c + 1, r + 1) * a) * b;
+}
+function seaField(A) { // all the heights, worked out once per page load
+  const base = A.grid.map((row, r) => [...row].map((ch, c) => {
+    if (SEA_BASE[ch] !== undefined) return SEA_BASE[ch];
+    for (let k = 1; k < 5; k++) { // under planks and rocks the ground carries on from its neighbours
+      const near = [[k, 0], [-k, 0], [0, k], [0, -k]].map(([a, b]) => SEA_BASE[A.grid[r + b]?.[c + a]]).filter(h => h !== undefined);
+      if (near.length) return near.reduce((a, b) => a + b) / near.length;
+    }
+    return 0;
+  }));
+  const at = (c, r) => base[Math.max(0, Math.min(A.rows - 1, r))][Math.max(0, Math.min(A.cols - 1, c))];
+  const w = Math.ceil(A.w / SEA_DOT), h = Math.ceil(A.h / SEA_DOT), f = new Float32Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const x = i * SEA_DOT, y = j * SEA_DOT, fx = x / A.tile - 0.5, fy = y / A.tile - 0.5, c = Math.floor(fx), r = Math.floor(fy), u = fx - c, v = fy - r;
+    f[j * w + i] = (at(c, r) * (1 - u) + at(c + 1, r) * u) * (1 - v) + (at(c, r + 1) * (1 - u) + at(c + 1, r + 1) * u) * v
+      + (seaNoise(x / 46, y / 46) - 0.5) * 0.7 + (seaNoise(x / 15, y / 15) - 0.5) * 0.18;
+  }
+  return { w, h, f };
+}
+function seaHeight(A, x, y) {
+  const F = A.heights ??= seaField(A), k = (v, n) => Math.max(0, Math.min(n - 1, Math.floor(v / SEA_DOT)));
+  return F.f[k(y, F.h) * F.w + k(x, F.w)];
+}
+const inSea = (x, y, level = tide) => !!arena?.sea && !'=G#'.includes(tileAt(arena, x, y)) && seaHeight(arena, x, y) < level;
+const inWater = o => arena ? inSea(o.x, o.y + FEET) : MAPS[map].pool === 'shallow' && inPool(o.x, o.y); // does it wade? In the Sea arena or a pool of the open Sea
+
+// Sharks: part of the sea, not monsters. They circle under water, hunt what wades, show a ring for a second, then bite everything in it.
+const SHARK = { count: [0, 3, 5, 7, 0], notice: 600, noticeMonster: 360, patrol: 70, speed: 250, near: 75, // per stage; how far they see you and monsters; swimming speeds; how close they come to warn
+  warn: 1.0, lock: 0.3, r: 42, bite: 20, share: 0.5, rest: 3.5, giveUp: 0.6, grace: 3, flee: 2 }; // the ring stops for the last `lock` seconds; monsters take `share` of a bite; a new monster is safe for `grace` seconds
+let sharks = [];
+const underWater = (x, y) => !'#GSR'.includes(tileAt(arena, x, y)) && seaHeight(arena, x, y) < tide; // unlike inSea, this is true under planks too
+const canSwim = (x, y) => x > 40 && y > 40 && x < arena.w - 40 && y < arena.h - 40 && underWater(x, y) && seaHeight(arena, x, y) < tide - 0.12;
+function seaSpot(o, near, far) { // a random deep place between `near` and `far` pixels from o
+  for (let i = 0; i < 400; i++) { const a = rand(0, Math.PI * 2), d = rand(near, far), x = o.x + Math.cos(a) * d, y = o.y + Math.sin(a) * d; if (canSwim(x, y)) return { x, y }; }
+  return { x: 60, y: 60 }; // the corner of the map is always deep
+}
+const newShark = () => ({ ...seaSpot(player, 400, 1400), a: rand(0, Math.PI * 2), state: 'patrol', t: 0, rest: rand(1, 3), goal: seaSpot(player, 0, 450), prey: null, at: null });
+function stageSharks(n) { // more join in each stage; when the boss comes they all flee
+  while (sharks.length < (SHARK.count[n] || SHARK.count[n - 1])) sharks.push(newShark());
+  if (!SHARK.count[n]) for (const s of sharks) { s.state = 'flee'; s.prey = null; s.t = 0; }
+}
+function swimTo(s, x, y, speed, turn, dt) { // turns towards x, y and swims on, round the sand and the rocks
+  const free = canSwim(s.x, s.y) ? canSwim : underWater; // after a bite in the shallows it may first have to get back
+  let want = Math.atan2(y - s.y, x - s.x);
+  for (const off of [0, 0.5, -0.5, 1, -1, 1.7, -1.7, 2.6, -2.6]) if (free(s.x + Math.cos(want + off) * 34, s.y + Math.sin(want + off) * 34)) { want += off; break; }
+  const d = Math.atan2(Math.sin(want - s.a), Math.cos(want - s.a)); s.a += Math.max(-turn * dt, Math.min(turn * dt, d));
+  const nx = s.x + Math.cos(s.a) * speed * dt, ny = s.y + Math.sin(s.a) * speed * dt;
+  if (free(nx, ny)) { s.x = nx; s.y = ny; } else s.a += turn * dt * 1.5;
+}
+const isPrey = o => o === player || !o.boss && o.hp > 0 && time - o.born >= SHARK.grace;
+const wades = o => inSea(o.x, o.y + FEET);
+const swimGap = (s, o) => Math.hypot(o.x - s.x, o.y + FEET - s.y);
+function openWater(s, o) { // no sand or rock between them
+  const n = Math.ceil(swimGap(s, o) / 6); for (let i = 1; i <= n; i++) if (!underWater(s.x + (o.x - s.x) * i / n, s.y + (o.y + FEET - s.y) * i / n)) return false;
+  return true;
+}
+function choosePrey() { // one shark per target; the nearest free shark takes you, the others look for monsters
+  const free = sharks.filter(s => s.state === 'patrol' && s.rest <= 0), taken = new Set(sharks.map(s => s.prey));
+  const hunt = (s, o) => { s.prey = o; s.state = 'hunt'; s.t = 0; taken.add(o); };
+  const nearest = (list, gap, max) => { let best = null, bestD = max; for (const q of list) { const d = gap(q); if (d < bestD) { best = q; bestD = d; } } return best; };
+  if (!taken.has(player) && wades(player)) { const s = nearest(free, s => swimGap(s, player), SHARK.notice); if (s) hunt(s, player); }
+  for (const s of free) if (!s.prey) { const e = nearest(enemies.filter(e => !taken.has(e) && isPrey(e) && wades(e)), e => swimGap(s, e), SHARK.noticeMonster); if (e) hunt(s, e); }
+}
+function sharkBite(s) {
+  const p = s.at, hit = o => wades(o) && swimGap(p, o) < SHARK.r; // whoever stands on sand or planks is safe
+  s.state = 'bite'; s.t = 0; s.prey = null;
+  if (Math.hypot(p.x - player.x, p.y - player.y) < 500) { shake(4); sfx('waterjet', 0.5); }
+  if (hit(player)) hurtPlayer(SHARK.bite, true);
+  for (const e of enemies) {
+    if (!isPrey(e) || !hit(e)) continue;
+    const dmg = SHARK.bite * SHARK.share; e.hp -= dmg; e.flash = 0.1; addText(e.x, e.y - e.r, dmg, '#ffe08a', 0.6); // not hitEnemy: a bite has no element
+    if (e.hp <= 0) { deathLook(e, { vx: e.x - p.x, vy: e.y - p.y || -1 }); dropLoot(e); }
+  }
+}
+function moveSharks(dt) {
+  if (!arena?.sea) return;
+  choosePrey();
+  const calm = (s, rest) => { s.state = 'patrol'; s.prey = null; s.rest = rest; s.t = 0; };
+  for (const s of sharks) {
+    s.t += dt; s.rest -= dt;
+    const lost = s.prey && !(isPrey(s.prey) && wades(s.prey)), far = Math.hypot(player.x - s.x, player.y - s.y);
+    if (s.state === 'patrol') {
+      if (s.t > 9 || Math.hypot(s.goal.x - s.x, s.goal.y - s.y) < 40) { s.goal = seaSpot(random() < 0.7 ? player : s, 0, 450); s.t = 0; } // they like to circle near you
+      swimTo(s, s.goal.x, s.goal.y, SHARK.patrol * (far > SHARK.notice ? 2 : 1), 1.6, dt); // and hurry when far away
+    } else if (s.state === 'hunt') {
+      if (lost || s.t > 6) { calm(s, SHARK.giveUp); continue; }
+      swimTo(s, s.prey.x, s.prey.y + FEET, SHARK.speed, 6, dt);
+      if (swimGap(s, s.prey) < SHARK.near && openWater(s, s.prey)) { s.state = 'warn'; s.t = 0; s.at = { x: s.prey.x, y: s.prey.y + FEET }; if (s.prey === player) sfx('whirlpool', 0.5); }
+    } else if (s.state === 'warn') {
+      if (s.t < SHARK.warn - SHARK.lock) { if (lost) { calm(s, SHARK.giveUp); continue; } s.at = { x: s.prey.x, y: s.prey.y + FEET }; } // then the ring stands still: get out!
+      const k = Math.min(1, 6 * dt), x = s.x + (s.at.x - s.x) * k, y = s.y + (s.at.y - s.y) * k; if (underWater(x, y)) { s.x = x; s.y = y; } // it slips under the ring
+      if (s.t >= SHARK.warn - 1e-6) sharkBite(s);
+    } else if (s.state === 'bite') { if (s.t > 0.85) { calm(s, SHARK.rest); s.goal = seaSpot(s, 0, 450); } }
+    else swimTo(s, s.x * 2 - player.x, s.y * 2 - player.y, SHARK.speed, 6, dt); // flee: straight away from you
+  }
+  sharks = sharks.filter(s => s.state !== 'flee' || s.t < SHARK.flee);
 }
 function pushOutOfSolid(A, o) { // slide a circle (x, y, r) out of any wall or landmark it overlaps
   const T = A.tile;
@@ -432,14 +541,19 @@ console.assert(TYPES.every(t => mapOf(t) && typeMult(t, OPPOSITE[t]) === 1 && ty
 { const o = { x: 0, y: 0, r: 10 }, p = poolAt(5, 5) || poolAt(6, 5) || poolAt(5, 6) || poolAt(6, 6);
   if (p) { o.x = p.x + 1; o.y = p.y; pushOutOfRocks(o); console.assert(Math.hypot(o.x - p.x, o.y - p.y) >= p.r + 10 - 1e-6, 'rocks push things out'); } }
 console.assert(!inPool(0, 0) && poolsNear(-3200, -3200, 3200, 3200).length > 150, 'pools: clear start, pools around it');
-const A = ARENAS.volcano; // the Volcano arena: 50x34 tiles, walled, 4 four-tile gates, a dry start south of the crater
-if (!A) console.assert(false, 'maps/volcano.js or maps/backstage.js did not load: the Volcano uses the old endless map'); else {
+const missing = ['volcano', 'sea'].filter(id => !ARENAS[id]);
+console.assert(!missing.length, `maps/backstage.js or the map file of ${missing} did not load: that map uses the old endless one`);
+for (const id of ['volcano', 'sea']) { // each arena: 50x34 tiles, walled, 4 four-tile gates, a dry start
+  const A = ARENAS[id]; if (!A) continue;
   const edge = (c, r) => c === 0 || r === 0 || c === A.cols - 1 || r === A.rows - 1;
-  console.assert(A && A.rows === 34 && A.cols === 50 && A.grid.every(row => row.length === 50), 'volcano arena is 50x34 tiles');
-  console.assert(A.grid.every((row, r) => [...row].every((ch, c) => !edge(c, r) || '#GX'.includes(ch))), 'volcano arena is walled all round');
+  console.assert(A.rows === 34 && A.cols === 50 && A.grid.every(row => row.length === 50), `${id} arena is 50x34 tiles`);
+  console.assert(A.grid.every((row, r) => [...row].every((ch, c) => !edge(c, r) || '#GX'.includes(ch))), `${id} arena is walled all round`);
   console.assert(A.grid.join('').split('G').length - 1 === 16 && A.grid[0].includes('GGGG') && A.grid[33].includes('GGGG')
-    && A.grid.filter(row => row[0] === 'G').length === 4 && A.grid.filter(row => row[49] === 'G').length === 4, 'volcano arena has 4 gates, one per side');
-  console.assert(tileAt(A, arenaStart(A).x, arenaStart(A).y) === '.', 'volcano arena starts on dry floor');
+    && A.grid.filter(row => row[0] === 'G').length === 4 && A.grid.filter(row => row[49] === 'G').length === 4, `${id} arena has 4 gates, one per side`);
+  console.assert(tileAt(A, arenaStart(A).x, arenaStart(A).y) === '.', `${id} arena starts on dry floor`);
+}
+if (ARENAS.volcano) { // lava, walls and the camera, tried out on the Volcano
+  const A = ARENAS.volcano;
   console.assert(tileAt(A, -5, 10) === '#' && tileAt(A, A.w + 5, 10) === '#', 'outside the arena counts as wall');
   const find = ch => { const r = A.grid.findIndex(row => row.includes(ch)); return { x: (A.grid[r].indexOf(ch) + 0.5) * A.tile, y: (r + 0.5) * A.tile }; };
   const lava = find('~'), bridge = find('='), crater = find('C');
@@ -585,6 +699,7 @@ function startRun(starterId, mapId) {
   enemies = []; shots = []; pickups = []; texts = []; effects = []; zones = []; timers = []; pickerQueue = []; parts = []; marks = []; quake = { amp: 0, at: -1e9 }; freezeUntil = 0; clearFoeAttacks();
   stats = { power: 1, haste: 1, range: 1, multishot: 1, pierce: 0, taken: 1, magnet: 1 }; // taken = share of the damage that gets through
   time = 0; boss = null; exit = lastExit = null; coins = 0; coinAt = -9; room = null; bought = {}; orbs = { fire: 0, water: 0, air: 0, earth: 0 };
+  tide = TIDE[1]; sharks = [];
   poolSalt = Math.floor(random() * 2 ** 31); // a new pool layout each run
   wind = { next: WIND_EVERY, left: 0, vx: 0, vy: 0 };
   setOverlay(null);
@@ -596,6 +711,7 @@ function startWave(n) {
   wave = n; waveTime = 0; spawnTimer = 0.5; exit = null; stageLog = { coins: 0, minis: 0, openAt: 0 };
   state = 'PLAYING';
   sfx('wavestart');
+  if (arena?.sea) stageSharks(n);
   if (n === lastWave()) {
     boss = spawnEnemy(SPECIES[baseOf(MAPS[map].type)].evolvesTo, true); // the giant of the map's element
     showBanner(`${arena ? '' : `Wave ${n}: `}${bossName('A giant')} appears!`);
@@ -623,7 +739,7 @@ function touches(o, gate) { // is the circle o against this gate or floor pad?
   return Math.max(Math.abs(o.x - gate.x) - gate.w / 2, 0) ** 2 + Math.max(Math.abs(o.y - gate.y) - gate.h / 2, 0) ** 2 <= (o.r + 2) ** 2;
 }
 function clearField() { // moving to another place: nothing on the ground or in the air comes along
-  zones = []; timers = []; marks = []; pickups = []; shots = []; effects = []; parts = []; texts = []; player.dashLeft = 0; clearFoeAttacks();
+  zones = []; timers = []; marks = []; pickups = []; shots = []; effects = []; parts = []; texts = []; player.dashLeft = 0; sharks = []; clearFoeAttacks();
 }
 function leaveStage() { // through the gate: the swarm and any coins still on the floor are left behind
   clearField(); startBreak(); enterRoom();
@@ -887,6 +1003,7 @@ const GALE_PUSH = 420;    // how hard an evolved swoop throws you: about 70px
 const RING = { max: 180, speed: 220, width: 10, dmg: 0.8 }; // an evolved slam: a ring that runs outward from it; dash through
 const TRAIL = { r: 14, gap: 18, life: 2, dmg: 0.5 };         // an evolved leap drops a fire every `gap` px
 const LUNGE_BREAK = 200;  // a push at least this strong cancels a wind-up
+const SEA_SPIT = 0.5;      // on the beach a water shot hurts this many times as much: every monster there spits, from out of your reach
 const MAX_ATTACKERS = 6;  // at most this many shoot, swoop or slam at once; leaps and mini-bosses don't count
 const PACK = { size: 2, range: 120, delay: 0.15 }; // when a fire monster leaps, this many others this close leap just after it
 
@@ -941,7 +1058,7 @@ function release(e) { // the warning of a spit, a slam or a quake is over: here 
   if (e.attack === 'spit') {
     for (const k of isEvolved(e) ? [-1, 0, 1] : [0]) {
       const a = e.lungeAng + k * L.fan, ux = Math.cos(a), uy = Math.sin(a);
-      foeShots.push({ x: e.x + ux * e.r, y: e.y + uy * e.r, vx: ux * L.speed, vy: uy * L.speed, r: L.r * reach(e), life: L.life, dmg: e.dmg * L.dmg });
+      foeShots.push({ x: e.x + ux * e.r, y: e.y + uy * e.r, vx: ux * L.speed, vy: uy * L.speed, r: L.r * reach(e), life: L.life, dmg: e.dmg * L.dmg * (arena?.sea ? SEA_SPIT : 1) });
     }
     sfx('bolt', 0.12);
   } else { // slam
@@ -1072,7 +1189,7 @@ function spawnEnemy(id, isBoss = false) {
   let x = player.x + Math.cos(ang) * dist, y = player.y + Math.sin(ang) * dist;
   if (arena) ({ x, y } = arenaSpawnPoint(arena, view(), viewW(), viewH(), s.r * (isBoss ? 3 : MINI.r)));
   const hp = s.hp * (1 + time / 90) * (isBoss ? BOSS_HP_MULT : (TOUGH[s.type] || 1) * (wave === 1 ? WAVE1_HP : 1) * (arena ? STAGE_HP[wave] : 1));
-  const e = { id, boss: isBoss, x, y,
+  const e = { id, boss: isBoss, x, y, born: time,
               r: s.r * (isBoss ? 3 : 1), hp, maxHp: hp,
               speed: isBoss ? 45 : (rand(55, 85) + time / 10) * (wave === 1 ? WAVE1_SPEED : 1) * PACE[s.type],
               dmg: isBoss ? 20 + time / 8 : 8 + time / (arena ? HIT_GROWS.arena : HIT_GROWS.open), flash: 0, kx: 0, ky: 0, slowUntil: 0, slowBy: 1, stunUntil: -9,
@@ -1097,6 +1214,8 @@ function update(dt) {
     if (waveTime >= waveLength()) arena ? openExit() : startBreak();
   }
 
+  if (arena?.sea) tide = Math.min(TIDE[wave], tide + TIDE_SPEED * dt); // it rises for the first seconds of a stage
+
   // Player movement: arrow keys, or the dash. Skills aim the way you last moved.
   let dx = (keys.arrowright ? 1 : 0) - (keys.arrowleft ? 1 : 0);
   const dy = (keys.arrowdown ? 1 : 0) - (keys.arrowup ? 1 : 0);
@@ -1109,7 +1228,7 @@ function update(dt) {
     mx = player.dashVx * dt; my = player.dashVy * dt;
     dx = player.dashVx;
   } else {
-    const wade = MAPS[map].pool === 'shallow' && inPool(player.x, player.y) ? SHALLOW_SLOW : 1;
+    const wade = inWater(player) ? SHALLOW_SLOW : 1;
     mx = dx / len * player.speed * wade * dt; my = dy / len * player.speed * wade * dt;
   }
   mx += player.kx * dt; my += player.ky * dt; player.kx -= player.kx * Math.min(1, 6 * dt); player.ky -= player.ky * Math.min(1, 6 * dt); // a push from a gale fades out
@@ -1227,7 +1346,7 @@ function update(dt) {
     let { speed, ang: a } = attackStep(e, dt * slow);
     speed *= slow; const fromX = e.x, fromY = e.y;
     if (exit && e.mode === 'chase') speed *= SWARM.speed;
-    if (MAPS[map].pool === 'shallow' && SPECIES[e.id].type === 'water' && inPool(e.x, e.y)) speed *= SHALLOW_WATER_BOOST;
+    if (e.mode === 'chase' && inWater(e)) speed *= SPECIES[e.id].type === 'water' ? SHALLOW_WATER_BOOST : arena ? SHALLOW_SLOW : 1; // only its walk: a leap goes as far as its warning shows
     e.x += (Math.cos(a) * speed + e.kx) * dt;
     e.y += (Math.sin(a) * speed + e.ky) * dt;
     if (e.mode === 'lunge' && !e.boss && isEvolved(e) && SPECIES[e.id].type === 'fire' && (e.trail -= speed * dt) <= 0) {
@@ -1242,6 +1361,7 @@ function update(dt) {
     if (stunned || inAir(e) || !circlesHit(e, player)) continue;
     if (hurtPlayer(e.dmg, e.boss) && e.mode === 'lunge' && e.attack === 'swoop' && isEvolved(e)) { player.kx = Math.cos(e.lungeAng) * GALE_PUSH; player.ky = Math.sin(e.lungeAng) * GALE_PUSH; }
   }
+  moveSharks(dt);
   enemies = enemies.filter(e => e.hp > 0);
   moveFoeAttacks(dt);
 
@@ -1386,7 +1506,7 @@ function draw() {
   for (const o of standing) o.draw();
 
   drawLight(VW, VH, pools, deep);
-  if (arena && strongFx) drawEmbers(VW, VH);
+  if (arena?.sea) drawLanterns(); else if (arena && strongFx) drawEmbers(VW, VH);
   if (room) drawRoomLights();
   for (let i = 0; i < team.length; i++) { const o = orbAt(i); glowAt(o.x, o.y, o.r * 4.5, ORB_COLOR[SPECIES[team[i].id].type], o.near ? 0.8 : 0.45); }
   drawPlayer(0.45); // a see-through copy on top, so you never lose him in a crowd or behind a rock
@@ -1468,11 +1588,12 @@ function drawLight(VW, VH, pools, deep) {
   if (lightMap.width !== w || lightMap.height !== h) { lightMap.width = w; lightMap.height = h; }
   const g = lightMap.getContext('2d'), x0 = cam.x - VW / 2 - 16, y0 = cam.y - VH / 2 - 16;
   g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
-  g.fillStyle = !arena ? '#8e8f96' : room ? '#756b84' : '#594d6e'; g.fillRect(0, 0, w, h); // the light where no lamp reaches: a cold purple in the Volcano
+  g.fillStyle = !arena ? '#8e8f96' : room ? '#756b84' : arena.sea ? '#6a7ba6' : '#594d6e'; g.fillRect(0, 0, w, h); // the light where no lamp reaches: a cold purple in the Volcano, moonlight at the Sea
   g.globalCompositeOperation = 'lighter';
   const lamp = (x, y, r, color, a) => { g.globalAlpha = Math.min(1, a); g.drawImage(glowPic(color), (x - r - x0) / K, (y - r - y0) / K, r * 2 / K, r * 2 / K); };
   lamp(player.x, player.y, 330, '#fff', 0.5); lamp(player.x, player.y, 170, '#ffe9cf', 0.4);
   for (const e of enemies) lamp(e.x, e.y, e.r * 5, '#fff', 0.4); // so you can always read what is coming
+  if (arena?.sea) for (const s of sharks) lamp(s.x, s.y, s.state === 'patrol' ? 80 : 120, '#fff', s.state === 'patrol' ? 0.55 : 0.7);
   for (const p of shots) lamp(p.x, p.y, 95, TYPE_COLOR[p.type], 0.5);
   if (boss && bossRow(boss) && enemies.includes(boss)) {
     if (boss.attack === 'breath' && boss.mode === 'lunge') { const m = bossMouth(boss); lamp(m.x, m.y, 260, '#ffa050', 1); }
@@ -1494,6 +1615,7 @@ function drawLight(VW, VH, pools, deep) {
   ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.imageSmoothingEnabled = true; ctx.drawImage(lightMap, x0, y0, w * K, h * K); ctx.restore();
 }
 function lavaLean(A, x, y) { // which way lava light pushes a shadow at this spot: x, y = direction away from the lava, k = strength 0..1
+  if (A.sea) return { x: 0, y: 0, k: 0 }; // its ~ is water
   const T = A.tile, REACH = 130, n = Math.ceil(REACH / T), c0 = Math.floor(x / T), r0 = Math.floor(y / T); let vx = 0, vy = 0;
   for (let r = r0 - n; r <= r0 + n; r++) for (let c = c0 - n; c <= c0 + n; c++) {
     const ch = A.grid[r]?.[c]; if (ch !== '~' && ch !== 'C') continue;
@@ -1503,6 +1625,7 @@ function lavaLean(A, x, y) { // which way lava light pushes a shadow at this spo
   const len = Math.hypot(vx, vy); return len ? { x: vx / len, y: vy / len, k: Math.min(1, len) } : { x: 0, y: 0, k: 0 };
 }
 function drawEmbers(VW, VH) { // sparks rising off the lava. Each one's place comes only from the clock, so there is no list to keep and no random number used
+  if (arena.sea) return;
   const { lava, crater: C } = arenaArt(arena), extra = C ? 30 : 0;
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   for (let i = 0; i < lava.length + extra; i++) {
@@ -1575,7 +1698,215 @@ function lavaTexture() { // a repeating 128px picture of molten rock: dark cooli
   }
   return ctx.createPattern(c, 'repeat');
 }
+// ---------- The look of the Sea: a beach at night. Sand and water are worked out dot by dot from the height and the tide; everything that never changes is painted once (seaArt). ----------
+const oval = (g, x, y, rx, ry, color) => { g.fillStyle = color; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); };
+const poly = (g, color, ...pts) => { g.fillStyle = color; g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.closePath(); g.fill(); };
+const line = (g, color, w, ...pts) => { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.stroke(); };
+const dotted = (w, h, k, paint) => { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = Math.ceil(w / k); c.height = Math.ceil(h / k); g.scale(1 / k, 1 / k); paint(g); return { c, w, h }; }; // painted small and shown big, so it has the same chunky dots as the sprites
+const SHIP = { lamps: [[-168, -86], [-92, -62], [150, -52]] }; // where her lanterns hang, from the middle of her footprint
+function seaSand(A) { // the colour of the dry sand, 3 numbers per dot
+  seaHeight(A, 0, 0); const { w, h, f } = A.heights, out = new Uint8ClampedArray(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const wx = x * SEA_DOT, wy = y * SEA_DOT, i = y * w + x, fine = seaHash(x, y), ripple = Math.sin(wy / 5 + seaNoise(wx / 40, wy / 24) * 9) * 0.5 + 0.5;
+    const l = 0.8 + seaNoise(wx / 150 + 9, wy / 150) * 0.14 + ripple * 0.05 + fine * 0.05; let rgb = [226 * l, 192 * l, 138 * l];
+    if (fine > 0.994) rgb = [240, 232, 214]; else if (fine < 0.006) rgb = [140 * l, 115 * l, 86 * l]; // shells and pebbles
+    if (Math.min(Math.abs(f[i] - TIDE[2]), Math.abs(f[i] - TIDE[3])) < 0.05 && seaNoise(wx / 7, wy / 7) > 0.5) rgb = [74 + fine * 26, 88 + fine * 26, 52]; // seaweed left by the last high water: it shows how far the next tide will come
+    out.set(rgb, i * 3);
+  }
+  return out;
+}
+function seaLines() { // light lines on the sea bed: the edges between random cells, in a square of 128 x 128 dots that repeats
+  const N = 128, out = new Float32Array(N * N), dots = Array.from({ length: 26 }, (_, i) => [seaHash(i, 71) * N, seaHash(i, 72) * N]);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let a = 1e9, b = 1e9;
+    for (const [px, py] of dots) { let dx = Math.abs(x - px), dy = Math.abs(y - py); dx = Math.min(dx, N - dx); dy = Math.min(dy, N - dy); const d = Math.hypot(dx, dy); if (d < a) { b = a; a = d; } else if (d < b) b = d; }
+    out[y * N + x] = b - a;
+  }
+  return out;
+}
+function seaArt(A) {
+  if (A.art) return A.art;
+  const T = A.tile, at = (c, r) => A.grid[r]?.[c] ?? '#', tiles = A.grid.flatMap((row, r) => [...row].map((ch, c) => ({ ch, c, r }))), hull = tiles.filter(q => q.ch === 'S');
+  const mid = k => (Math.min(...hull.map(q => q[k])) + Math.max(...hull.map(q => q[k])) + 1) / 2 * T, X = mid('c'), Y = mid('r'); // the middle of the ship
+  const ship = dotted(540, 460, 2, g => { // the middle of its footprint is at 270, 380
+    g.translate(270, 380); g.lineJoin = 'round';
+    const hull = (pts, top, bottom) => { const q = g.createLinearGradient(0, top, 0, bottom); q.addColorStop(0, '#8a5f3c'); q.addColorStop(0.55, '#5b3b27'); q.addColorStop(1, '#2c1d18'); poly(g, q, ...pts); };
+    const planks = (pts, y0, y1, tilt) => { g.save(); g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.clip(); for (let y = y0; y < y1; y += 11) { line(g, 'rgba(20,11,9,.6)', 2, [-260, y - 260 * tilt], [260, y + 260 * tilt]); line(g, 'rgba(225,170,110,.16)', 2, [-260, y + 3 - 260 * tilt], [260, y + 3 + 260 * tilt]); } for (let i = 0; i < 26; i++) { const x = -250 + seaHash(i, 4) * 500, y = y0 + seaHash(i, 5) * (y1 - y0); g.fillStyle = 'rgba(18,10,8,.45)'; g.fillRect(x, y, 2, 10); } g.restore(); };
+    oval(g, 0, 58, 226, 34, 'rgba(20,16,30,.42)');
+    // ribs in the gap, where she broke in two
+    for (let i = 0; i < 5; i++) { const x = -14 + i * 19; g.strokeStyle = '#33211a'; g.lineWidth = 9; g.beginPath(); g.moveTo(x, 48); g.quadraticCurveTo(x - 17, 0, x + 4, -46 + i * 5); g.stroke(); g.strokeStyle = '#8d6544'; g.lineWidth = 4; g.beginPath(); g.moveTo(x - 1, 48); g.quadraticCurveTo(x - 19, 0, x + 2, -45 + i * 5); g.stroke(); }
+    poly(g, '#3a2720', [-40, 50], [88, 52], [92, 64], [-44, 66]);
+    // masts, behind the hull sides
+    const mast = (x0, y0, x1, y1, w) => { line(g, '#241712', w + 5, [x0, y0], [x1, y1]); line(g, '#77502f', w, [x0, y0], [x1, y1]); line(g, '#a97b4a', 2, [x0 - w / 3, y0], [x1 - w / 3, y1]); };
+    mast(-112, -40, -146, -290, 12); mast(-206, -212, -70, -248, 6);
+    poly(g, '#b9b39f', [-200, -208], [-76, -242], [-66, -170], [-84, -178], [-92, -118], [-112, -150], [-126, -104], [-144, -140], [-160, -92], [-176, -140], [-190, -128]); // torn sail
+    poly(g, '#8f8b80', [-200, -208], [-160, -219], [-152, -150], [-160, -92], [-176, -140], [-190, -128]); poly(g, '#d8d2bb', [-104, -234], [-76, -242], [-66, -170], [-84, -178], [-92, -130]);
+    line(g, 'rgba(30,20,18,.7)', 2, [-146, -286], [-232, -70]); line(g, 'rgba(30,20,18,.7)', 2, [-146, -286], [-44, -30]);
+    // stern half
+    poly(g, '#7d5a3a', [-214, -40], [-190, -66], [-26, -44], [-44, -4]); for (let i = 0; i < 6; i++) line(g, 'rgba(35,20,14,.5)', 2, [-206 + i * 3, -44 - i * 4], [-40 + i * 3, -10 - i * 6]);
+    const stern = [[-222, -44], [-128, -16], [-46, -4], [-34, 16], [-50, 26], [-30, 44], [-46, 66], [-196, 64], [-214, 34]]; hull(stern, -40, 66); planks(stern, -44, 72, 0.1);
+    hull([[-232, -112], [-128, -96], [-128, -14], [-222, -42]], -112, -14); planks([[-232, -112], [-128, -96], [-128, -14], [-222, -42]], -110, 0, 0.14);
+    poly(g, '#9a7046', [-236, -114], [-204, -136], [-104, -120], [-126, -96]); poly(g, '#6b4a30', [-128, -96], [-104, -120], [-104, -48], [-128, -14]);
+    for (const x of [-214, -188, -162]) { poly(g, '#1d130f', [x, -86 + (x + 214) * 0.14], [x + 18, -83 + (x + 214) * 0.14], [x + 18, -58 + (x + 214) * 0.14], [x, -61 + (x + 214) * 0.14]); poly(g, '#ffc566', [x + 3, -82 + (x + 214) * 0.14], [x + 15, -80 + (x + 214) * 0.14], [x + 15, -62 + (x + 214) * 0.14], [x + 3, -64 + (x + 214) * 0.14]); line(g, '#4a2f1d', 2, [x + 9, -82 + (x + 214) * 0.14], [x + 9, -62 + (x + 214) * 0.14]); }
+    line(g, '#c79a55', 4, [-234, -112], [-128, -96]); line(g, '#c79a55', 4, [-222, -42], [-128, -14], [-48, -3]);
+    // bow half, tipped the other way
+    poly(g, '#7d5a3a', [72, -24], [92, -54], [196, -78], [232, -66], [186, -44]); for (let i = 0; i < 4; i++) line(g, 'rgba(35,20,14,.5)', 2, [80 + i * 5, -30 - i * 6], [196 + i * 8, -52 - i * 6]);
+    const bow = [[66, -22], [120, -30], [186, -44], [238, -70], [226, -20], [200, 34], [160, 62], [84, 66], [94, 46], [70, 34], [86, 10]]; hull(bow, -60, 66); planks(bow, -56, 100, -0.12);
+    line(g, '#c79a55', 4, [68, -22], [120, -30], [186, -44], [238, -70]); line(g, '#241712', 11, [226, -64], [266, -112]); line(g, '#77502f', 6, [226, -64], [266, -112]);
+    poly(g, '#0f0b0c', [128, 2], [160, -6], [164, 22], [146, 34], [130, 26]); // a hole in her side
+    mast(140, -48, 158, -128, 9); poly(g, '#a97b4a', [152, -126], [156, -142], [160, -130], [165, -136], [164, -124]); // the other mast, snapped off
+    for (const [x, y] of SHIP.lamps) { line(g, '#1d1512', 3, [x, y + 14], [x, y - 10]); g.fillStyle = '#ffe3a0'; g.fillRect(x - 5, y - 8, 10, 12); g.fillStyle = '#ff9d3c'; g.fillRect(x - 3, y - 2, 6, 6); g.fillStyle = '#1d1512'; g.fillRect(x - 6, y - 11, 12, 3); }
+    // sand heaped against her
+    for (let i = 0; i < 15; i++) oval(g, -214 + i * 31, 64 + seaHash(i, 9) * 8, 26 + seaHash(i, 8) * 16, 9 + seaHash(i, 7) * 5, i % 2 ? '#c4a676' : '#b89a6c');
+  });
+  const palms = [0, 1].map(k => dotted(150, 150, 2, g => {
+    g.translate(75, 138); if (k) g.scale(-1, 1); oval(g, 6, 2, 24, 8, 'rgba(20,16,30,.4)');
+    for (let i = 0; i < 12; i++) { const u = i / 12, x = Math.sin(u * 1.5) * 24, y = -u * 84; g.fillStyle = i % 2 ? '#6d4a30' : '#8a6340'; g.fillRect(x - 6 + u * 2, y - 8, 12 - u * 4, 9); }
+    for (const [a, l, col] of [[-2.9, 54, '#1f5a45'], [-0.3, 54, '#1f5a45'], [-2.4, 50, '#2b7352'], [-0.8, 50, '#2b7352'], [2.8, 44, '#2f8058'], [0.35, 46, '#2f8058'], [-1.6, 40, '#3b9365']]) { const x = 24, y = -88, ex = x + Math.cos(a) * l, ey = y + Math.sin(a) * l * 0.7 + 14, mx = x + Math.cos(a) * l * 0.55, my = y + Math.sin(a) * l * 0.7 - 12; g.fillStyle = col; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(mx, my - 9, ex, ey); g.quadraticCurveTo(mx, my + 9, x, y); g.fill(); }
+    oval(g, 20, -82, 5, 5, '#5a3a22'); oval(g, 29, -81, 5, 5, '#6d482b');
+  }));
+  const rocks = [0, 1, 2, 3].map(k => dotted(64, 92, 2, g => {
+    g.translate(16, 84); const h = 40 + k * 9, tip = 10 + k * 4;
+    poly(g, '#1d2835', [-5, 2], [2, -h * 0.55], [tip, -h], [26, -h * 0.5], [37, 2]); poly(g, '#3d5063', [-5, 2], [2, -h * 0.55], [tip, -h], [tip + 2, -h * 0.4], [15, 2]); poly(g, '#7d97a8', [2, -h * 0.55], [tip, -h], [tip - 1, -h * 0.6], [5, -h * 0.35]); poly(g, '#2c5a4c', [-5, 2], [-2, -9], [14, -6], [36, -8], [37, 2]);
+  }));
+  const over = document.createElement('canvas'), g = over.getContext('2d'); over.width = A.w; over.height = A.h; // planks and gates
+  const wood = (c, r) => '=G'.includes(at(c, r));
+  for (const { ch, c, r } of tiles) {
+    const x = c * T, y = r * T;
+    if (ch === '=') {
+      const run = (dc, dr) => { let n = 0; while (at(c + dc * (n + 1), r + dr * (n + 1)) === '=') n++; return n; }, across = run(1, 0) + run(-1, 0) >= run(0, 1) + run(0, -1); // which way the pier runs; the planks lie the other way
+      for (let k = 0; k < 4; k++) {
+        const q = across ? seaHash(c * 4 + k, 3) : seaHash(r * 4 + k, 3), m = 0.78 + q * 0.3; g.fillStyle = `rgb(${150 * m},${112 * m},${76 * m})`; across ? g.fillRect(x + k * 8, y, 7, T) : g.fillRect(x, y + k * 8, T, 7);
+        g.fillStyle = 'rgba(26,16,12,.85)'; across ? g.fillRect(x + k * 8 + 7, y, 1, T) : g.fillRect(x, y + k * 8 + 7, T, 1);
+        if (seaHash(c * 4 + k, r * 4 + k) > 0.7) { g.fillStyle = 'rgba(26,16,12,.3)'; across ? g.fillRect(x + k * 8 + 2, y + 6, 1, 18) : g.fillRect(x + 6, y + k * 8 + 2, 18, 1); }
+      }
+      g.fillStyle = '#4d3524'; // a beam along each open side, and its shadow on the water
+      if (across) { if (!wood(c, r - 1)) g.fillRect(x, y, T, 4); if (!wood(c, r + 1)) { g.fillRect(x, y + T - 4, T, 4); g.fillStyle = 'rgba(12,20,34,.5)'; g.fillRect(x, y + T, T, 7); } }
+      else { if (!wood(c - 1, r)) g.fillRect(x, y, 4, T); if (!wood(c + 1, r)) g.fillRect(x + T - 4, y, 4, T); }
+    } else if (ch === 'G') {
+      const side = r === 0 || r === A.rows - 1; g.fillStyle = '#1a1410'; g.fillRect(x, y, T, T); g.fillStyle = '#6b4a30'; for (let k = 0; k < 3; k++) side ? g.fillRect(x + 1 + k * 11, y, 9, T) : g.fillRect(x, y + 1 + k * 11, T, 9);
+      g.fillStyle = '#3b4652'; side ? g.fillRect(x, y + 13, T, 5) : g.fillRect(x + 13, y, 5, T);
+    }
+  }
+  const posts = tiles.filter(q => q.ch === '=').flatMap(({ c, r }) => { // a lantern on every outer corner of the piers
+    const corner = [[-1, -1], [1, -1], [-1, 1], [1, 1]].find(([a, b]) => !wood(c + a, r) && !wood(c, r + b)); if (corner) return [{ x: (c + 0.5 + corner[0] * 0.4) * T, y: (r + 0.5 + corner[1] * 0.4) * T }];
+    const gate = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([a, b]) => at(c + a * 4, r + b * 4) === 'G'); if (!gate) return []; // and a pair in front of each gate
+    const edge = (gate[0] ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]]).find(([a, b]) => !wood(c + a, r + b)); return edge ? [{ x: (c + 0.5 + edge[0] * 0.4) * T, y: (r + 0.5 + edge[1] * 0.4) * T }] : [];
+  });
+  const vents = tiles.filter(q => q.ch === 'V').map(q => ({ x: (q.c + 0.5) * T, y: (q.r + 0.5) * T })), lamps = [...SHIP.lamps.map(([x, y]) => ({ x: X + x, y: Y + y, r: 40 })), ...posts.map(q => ({ x: q.x, y: q.y - 28, r: 24 }))];
+  const glow = document.createElement('canvas'), L = 8, gg = glow.getContext('2d'); glow.width = Math.ceil(A.w / L); glow.height = Math.ceil(A.h / L); gg.globalCompositeOperation = 'lighter'; // the light of all lanterns and bubbling spots, painted once
+  const lamp = (x, y, r, color, a) => { gg.globalAlpha = a; gg.drawImage(glowPic(color), (x - r) / L, (y - r) / L, r * 2 / L, r * 2 / L); };
+  for (const [x, y] of SHIP.lamps) { lamp(X + x, Y + y, 90, '#ffd08a', 1); lamp(X + x, Y + y + 70, 270, '#ff9d45', 0.62); }
+  for (const q of posts) lamp(q.x, q.y - 20, 130, '#ffa552', 0.6);
+  for (const q of vents) lamp(q.x, q.y, 80, '#7fe0ff', 0.45);
+  return A.art = { crater: null, lava: [], glow, over, sand: seaSand(A), lines: seaLines(), ship, palms, rocks, posts, vents, lamps, X, Y };
+}
+let seaDots = null; // the picture of the water you see now, one dot per 3x3 pixels, and a copy with only the dry sand
+function paintSea(x0, y0, VW, VH) {
+  const D = SEA_DOT, w = Math.ceil(VW / D) + 2, h = Math.ceil(VH / D) + 2, gx = Math.floor(x0 / D), gy = Math.floor(y0 / D), { sand, lines } = seaArt(arena), F = arena.heights;
+  if (seaDots?.w !== w || seaDots.h !== h) {
+    const make = () => { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = w; c.height = h; const img = g.createImageData(w, h); return { c, g, img, px: img.data }; };
+    seaDots = { w, h, wet: make(), dry: make(), cols: Array.from({ length: w }, () => ({ i: 0, a: 0, b: 0, sin: 0, cos: 0 })) };
+  }
+  const { wet, dry, cols } = seaDots, d = wet.px, e = dry.px, t1 = time * 7, t2 = time * 5, fit = (v, n) => Math.max(0, Math.min(n - 1, v));
+  for (let x = 0; x < w; x++) { const i = fit(gx + x, F.w), q = cols[x]; q.i = i; q.a = i + t1 & 127; q.b = i * 1.3 + 40 - t2 & 127; q.sin = Math.sin(time * 1.1 + i * 0.045); q.cos = Math.cos(time * 1.1 + i * 0.045); }
+  for (let y = 0, o = 0; y < h; y++) {
+    const j = fit(gy + y, F.h), rowA = (j + t2 & 127) * 128, rowB = (j * 1.3 - t1 & 127) * 128, sin = Math.sin(j * 0.03) * 0.05, cos = Math.cos(j * 0.03) * 0.05;
+    for (let x = 0; x < w; x++, o += 4) {
+      const q = cols[x], i = j * F.w + q.i, deep = tide + q.sin * cos + q.cos * sin - F.f[i]; let R = sand[i * 3], G = sand[i * 3 + 1], B = sand[i * 3 + 2]; // the edge of the water sways a little
+      if (deep > 0) {
+        const a = lines[rowA + q.a], both = a + lines[rowB + q.b], u = Math.min(1, deep / 0.95), s = 1 - (1 - u) * (1 - u) * 0.88;
+        R += (14 - R) * s; G += (88 - 30 * u - G) * s; B += (120 - 28 * u - B) * s;
+        if (both < 5.5) { const k = (1 - both / 5.5) * (58 - 36 * u); R += k * 0.7; G += k; B += k; }
+        if (deep < 0.05 || (deep > 0.13 && deep < 0.165 && a > 3)) { R += (232 - R) * 0.8; G += (246 - G) * 0.8; B += (248 - B) * 0.8; } // foam along the shore, and a second thin line behind it
+      } else if (deep > -0.16) { R *= 0.72; G *= 0.72; B *= 0.78; } // wet sand
+      d[o] = e[o] = R; d[o + 1] = e[o + 1] = G; d[o + 2] = e[o + 2] = B; d[o + 3] = 255; e[o + 3] = deep > 0 ? 0 : 255;
+    }
+  }
+  const show = p => { p.g.putImageData(p.img, 0, 0); ctx.drawImage(p.c, gx * D, gy * D, w * D, h * D); };
+  show(wet); return () => show(dry);
+}
+const nearView = (o, edge) => Math.abs(o.x - cam.x) < viewW() / 2 + edge && Math.abs(o.y - cam.y) < viewH() / 2 + edge;
+function drawSeaFloor(VW, VH) { // from the bottom up: water, sharks, dry sand, planks, warnings
+  const art = seaArt(arena), x = Math.max(0, Math.floor(cam.x - VW / 2 - 16)), y = Math.max(0, Math.floor(cam.y - VH / 2 - 16)), w = Math.min(arena.w - x, Math.ceil(VW + 34)), h = Math.min(arena.h - y, Math.ceil(VH + 34));
+  const drawDry = paintSea(x, y, w, h);
+  for (const q of art.vents) if (nearView(q, 40)) drawBubbles(q);
+  if (sharks.some(s => nearView(s, 160))) { drawSharks(); drawDry(); } // no part of a shark ever shows on the sand
+  ctx.drawImage(art.over, x, y, w, h, x, y, w, h);
+  for (const s of sharks) if (s.state === 'warn') drawSharkWarning(s);
+}
+function drawBubbles(q) { // a spot where monsters come up
+  oval(ctx, q.x, q.y, 24, 15, 'rgba(6,24,40,.55)'); ctx.lineWidth = 1.5;
+  for (let i = 0; i < 7; i++) {
+    const own = seaHash(i + q.x, q.y), u = (time * (0.5 + own * 0.4) + own * 7) % 1, a = own * 40;
+    ctx.strokeStyle = `rgba(210,244,252,${0.9 * Math.sin(u * Math.PI)})`; ctx.beginPath(); ctx.arc(q.x + Math.cos(a) * 17 * own, q.y + Math.sin(a) * 9 - u * 9, 1.5 + u * 3, 0, 7); ctx.stroke();
+  }
+}
+function drawSharks() { // under the water: a dark shape you can just make out, its wake, and the shadow that grows inside the ring
+  for (const s of sharks) {
+    if (s.state === 'bite' || !nearView(s, 160)) continue;
+    const calm = s.state === 'patrol', w = Math.sin(time * (calm ? 5 : 14)) * 5;
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.a); ctx.fillStyle = calm ? 'rgba(4,16,30,.32)' : 'rgba(4,12,24,.7)';
+    ctx.beginPath(); ctx.moveTo(46, 0); ctx.quadraticCurveTo(26, -17, -4, -12); ctx.quadraticCurveTo(-30, -6, -46, w); ctx.lineTo(-64, w * 2 - 15); ctx.lineTo(-56, w * 1.6); ctx.lineTo(-64, w * 2 + 15); ctx.lineTo(-46, w); ctx.quadraticCurveTo(-30, 6, -4, 12); ctx.quadraticCurveTo(26, 17, 46, 0); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(14, -11); ctx.lineTo(-8, -31); ctx.lineTo(-6, -10); ctx.moveTo(14, 11); ctx.lineTo(-8, 31); ctx.lineTo(-6, 10); ctx.fill();
+    const long = calm ? 60 : 110, wide = calm ? 13 : 24; // two lines of foam that open behind the fin, longer when it hunts
+    if (s.state !== 'warn') for (const side of [-1, 1]) line(ctx, 'rgba(222,244,250,.55)', 2, ...[0, 1, 2, 3, 4, 5].map(i => [8 - i / 5 * long, side * (3 + i / 5 * wide + Math.sin(time * 8 - i) * i * 0.3)]));
+    ctx.restore();
+    if (s.state === 'warn') { const r = SHARK.r * Math.min(1, s.t / SHARK.warn); oval(ctx, s.at.x, s.at.y, r, r, 'rgba(3,8,18,.75)'); }
+  }
+}
+function drawSharkWarning(s) { // the ring has the true size of the bite. It turns red when it stops following: now get out
+  const R = SHARK.r, { x, y } = s.at, still = s.t >= SHARK.warn - SHARK.lock;
+  if (still) oval(ctx, x, y, R, R, 'rgba(255,60,40,.22)');
+  for (let i = 0; i < 9; i++) { const a = i * 0.7 + s.t * 2, q = R * (0.3 + 0.6 * seaHash(i, 2)); ctx.strokeStyle = 'rgba(220,245,250,.8)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x + Math.cos(a) * q, y + Math.sin(a) * q, 2 + (s.t * 9 + i) % 4, 0, 7); ctx.stroke(); }
+  ctx.strokeStyle = still ? '#ff5a45' : '#ffd27a'; ctx.lineWidth = still ? 4 : 3; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.stroke();
+}
+function drawFin(s) { // it dives when the warning starts
+  if (s.state === 'bite' || (s.state === 'warn' && s.t > 0.25) || tileAt(arena, s.x, s.y) === '=') return;
+  const f = Math.cos(s.a) < 0 ? -1 : 1, thin = 0.55 + 0.45 * Math.abs(Math.cos(s.a)), up = s.state === 'warn' ? 1 - s.t / 0.25 : 1;
+  ctx.save(); ctx.translate(s.x, s.y); ctx.scale(f * thin * 1.5, 1.5); ctx.beginPath(); ctx.rect(-30, -40, 60, 40); ctx.clip(); ctx.translate(0, 30 * (1 - up));
+  ctx.fillStyle = '#4d6577'; ctx.beginPath(); ctx.moveTo(17, 1); ctx.quadraticCurveTo(6, -23, -14, -31); ctx.quadraticCurveTo(-7, -13, -13, 1); ctx.fill();
+  ctx.fillStyle = '#a9c0cc'; ctx.beginPath(); ctx.moveTo(17, 1); ctx.quadraticCurveTo(6, -23, -14, -31); ctx.quadraticCurveTo(1, -20, 7, 1); ctx.fill(); ctx.restore();
+  ctx.strokeStyle = 'rgba(232,248,252,.9)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(s.x, s.y + 1, 19 * thin + 4, 4 + Math.sin(time * 9), 0, 0, 7); ctx.stroke();
+}
+function drawBite(s) { // it bursts straight up, jaws open, snaps them shut and sinks back
+  const u = Math.min(1, s.t / 0.85), rise = Math.sin(Math.min(1, u * 1.08) * Math.PI) * 104, open = u < 0.42 ? 1 - u * 0.5 : Math.max(0, 0.79 - (u - 0.42) * 9), { x, y } = s.at;
+  for (let i = 0; i < 3; i++) { const q = 26 + u * 70 - i * 13; if (q > 0) { ctx.strokeStyle = `rgba(230,248,252,${(1 - u) * 0.8})`; ctx.lineWidth = 4 - i; ctx.beginPath(); ctx.ellipse(x, y, q, q * 0.6, 0, 0, 7); ctx.stroke(); } }
+  ctx.save(); ctx.beginPath(); ctx.rect(x - 90, y - 190, 180, 190); ctx.ellipse(x, y, 44, 15, 0, 0, Math.PI); ctx.clip(); ctx.translate(x, y - rise + 100); ctx.rotate(0.12);
+  ctx.fillStyle = '#24394b'; ctx.beginPath(); ctx.moveTo(-34, 40); ctx.quadraticCurveTo(-42, -40, -30, -72); ctx.lineTo(30, -72); ctx.quadraticCurveTo(42, -40, 34, 40); ctx.fill(); // body
+  ctx.fillStyle = '#dfe7ea'; ctx.beginPath(); ctx.moveTo(-4, 40); ctx.quadraticCurveTo(2, -30, 2, -70); ctx.lineTo(28, -70); ctx.quadraticCurveTo(38, -30, 28, 40); ctx.fill(); // pale belly
+  ctx.strokeStyle = '#172632'; ctx.lineWidth = 2; for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(-22 + i * 5, -46); ctx.quadraticCurveTo(-28 + i * 5, -34, -22 + i * 5, -22); ctx.stroke(); } // gills
+  poly(ctx, '#2f495e', [-34, -14], [-66, 16], [-32, 10]); poly(ctx, '#c6d2d8', [32, -14], [60, 14], [30, 10]); // side fins
+  oval(ctx, 0, -72, 28, 12 + open * 4, '#5d0f1c'); oval(ctx, 0, -70, 17, 8, '#24060d'); // throat
+  const teeth = (n, w, y0, h) => { for (let i = 0; i < n; i++) { const a = -w + (i + 0.5) * w * 2 / n; poly(ctx, '#fffdf2', [a - w / n, y0], [a, y0 + h], [a + w / n, y0]); } };
+  ctx.save(); ctx.translate(-26, -70); ctx.rotate(-open * 0.62 + 0.5); poly(ctx, '#24394b', [-9, 8], [-6, -40], [6, -56], [20, -46], [26, -2]); poly(ctx, '#7c1826', [2, 4], [8, -44], [18, -42], [25, 0]); for (let i = 0; i < 5; i++) poly(ctx, '#fffdf2', [19 + i * 1.4, -40 + i * 8], [30 + i, -35 + i * 8], [20 + i * 1.4, -32 + i * 8]); oval(ctx, 1, -22, 4, 4, '#05080c'); oval(ctx, 0, -23, 1.4, 1.4, '#fff'); ctx.restore(); // upper jaw
+  ctx.save(); ctx.translate(26, -70); ctx.rotate(open * 0.62 - 0.45); poly(ctx, '#dfe7ea', [9, 8], [8, -30], [-4, -42], [-15, -34], [-24, -2]); poly(ctx, '#8d2030', [-2, 4], [-5, -32], [-14, -30], [-23, 0]); for (let i = 0; i < 4; i++) poly(ctx, '#fffdf2', [-15 - i * 1.6, -30 + i * 8], [-25 - i, -26 + i * 8], [-16 - i * 1.6, -22 + i * 8]); ctx.restore(); // lower jaw
+  ctx.restore(); for (let i = 0; i < 12; i++) { const a = i / 12 * 6.28; oval(ctx, x + Math.cos(a) * 38, y + 3 + Math.sin(a) * 13, 9 * (1 - u) + 3, 6 * (1 - u) + 2, 'rgba(236,250,253,.85)'); }
+}
+function drawWaist(x, y, r) { // foam round whoever stands in the water
+  ctx.strokeStyle = 'rgba(226,246,250,.85)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(x, y, r + Math.sin(time * 5 + x), r * 0.32, 0, 0, 7); ctx.stroke();
+}
+function shipFade() { // she turns see-through while you are behind her, so nothing can hide there
+  const { X, Y } = seaArt(arena), dx = player.x - X, dy = player.y - Y, top = -300 + 150 * Math.max(0, Math.min(1, (dx + 40) / 100)); // her sail is tall, her bow is low
+  return 1 - 0.55 * Math.max(0, Math.min(1, Math.min(dx + 250, 260 - dx, dy - top, -30 - dy) / 40));
+}
+function seaTops(v) { // the ship, palms, rocks, lanterns and sharks, as things to sort among the creatures
+  const A = arena, T = A.tile, art = seaArt(A), out = [{ y: art.Y, draw: () => { ctx.globalAlpha = shipFade(); ctx.drawImage(art.ship.c, art.X - 270, art.Y - 380, art.ship.w, art.ship.h); ctx.globalAlpha = 1; } }];
+  for (let r = v.r0; r <= v.r1; r++) for (let c = v.c0; c <= v.c1; c++) {
+    const ch = A.grid[r][c], x = c * T, y = (r + 1) * T;
+    if (ch === 'P') out.push({ y: y - 3, draw: () => ctx.drawImage(art.palms[c % 2].c, x + 16 - 75, y - 141, 150, 150) });
+    if (ch === 'R' || ch === '#') { const k = Math.floor(seaHash(c, r) * 4), px = x + (seaHash(r, c) - 0.5) * 12; out.push({ y: y - 2, draw: () => { ctx.drawImage(art.rocks[k].c, px - 16, y - 84, 64, 92); ctx.fillStyle = 'rgba(214,240,246,.5)'; ctx.fillRect(px - 5 + Math.sin(time * 1.6 + c) * 2, y + 1, 42, 2); } }); }
+  }
+  for (const q of art.posts) if (nearView(q, 40)) out.push({ y: q.y + 6, draw: () => { ctx.fillStyle = '#241811'; ctx.fillRect(q.x - 3, q.y - 24, 6, 30); ctx.fillStyle = '#7a5535'; ctx.fillRect(q.x - 2, q.y - 24, 2, 30); ctx.fillStyle = '#ffd98a'; ctx.fillRect(q.x - 4, q.y - 33, 8, 9); ctx.fillStyle = '#1c1512'; ctx.fillRect(q.x - 5, q.y - 35, 10, 2); } });
+  for (const s of sharks) if (s.state === 'bite') out.push({ y: s.at.y + 8, draw: () => drawBite(s) }); else if (nearView(s, 60)) out.push({ y: s.y, draw: () => drawFin(s) });
+  return out;
+}
+function drawLanterns() { // a soft halo round each flame, on top of the darkness
+  const flick = 0.32 * (strongFx ? 0.9 + 0.06 * Math.sin(time * 6) + 0.04 * Math.sin(time * 15) : 0.9), art = seaArt(arena), fade = shipFade();
+  art.lamps.forEach((q, i) => { if (nearView(q, 60)) glowAt(q.x, q.y, q.r, '#ff9d45', flick * (i < SHIP.lamps.length ? fade : 1)); });
+}
 function arenaArt(A) {
+  if (A.sea) return seaArt(A);
   if (A.art) return A.art;
   const T = A.tile, g = A.grid, at = (c, r) => g[r]?.[c] ?? '#';
   // Lava outline: tiles with their outer corners rounded off, grown by `grow` pixels
@@ -1662,6 +1993,7 @@ function arenaArt(A) {
   return A.art = { pic, over, flow, crater, lava, glow, texture: lavaTexture() };
 }
 function drawArenaFloor(VW, VH) {
+  if (arena.sea) return drawSeaFloor(VW, VH);
   const art = arenaArt(arena), x = Math.max(0, Math.floor(cam.x - VW / 2 - 16)), y = Math.max(0, Math.floor(cam.y - VH / 2 - 16));
   const w = Math.min(arena.w - x, Math.ceil(VW + 34)), h = Math.min(arena.h - y, Math.ceil(VH + 34));
   ctx.drawImage(art.pic, x, y, w, h, x, y, w, h);
@@ -1737,7 +2069,8 @@ function flowLava(art, path) { // two copies of the lava picture sliding over ea
   ctx.globalAlpha = 1;
 }
 function arenaTops(VW, VH) { // the volcano and the spires, as things to sort among the creatures
-  const A = arena, T = A.tile, v = visibleTiles(VW, VH + 160), out = [], art = arenaArt(A), C = art.crater;
+  const A = arena, T = A.tile, v = visibleTiles(VW, VH + 160); if (A.sea) return seaTops(v);
+  const out = [], art = arenaArt(A), C = art.crater;
   if (room) out.push({ y: A.shrine.y - A.shrine.h / 2, draw: () => drawShrine(A.shrine) }, { y: A.shop.y - A.shop.h / 2, draw: () => drawStall(A.shop) });
   if (C) out.push({ y: C.y, draw: () => drawCrater(art, C) }); // nobody can stand inside it, so its middle sorts right for both sides
   for (let r = v.r0; r <= v.r1; r++) for (let c = v.c0; c <= v.c1; c++) if (A.grid[r][c] === 'R') out.push({ y: (r + 1) * T - 4, draw: () => drawSpire(c, r, T) });
@@ -1981,18 +2314,20 @@ function drawEnemy(e) {
   if (up) { sx = 1.18; sy = 0.82; x += Math.sin(time * 70) * 1.5; }
   if (leap) { sx = 0.92; sy = 1.12; }
   const w = size * sx, h = size * sy, foot = e.y + e.r * 1.15;
-  const lean = arena ? lavaLean(arena, e.x, foot) : null;
-  shadow(e.x, foot, e.r * 1.25, lean);
+  const lean = arena ? lavaLean(arena, e.x, foot) : null, wet = wades(e) && !inAir(e), sink = wet ? h * 0.12 + Math.sin(time * 4 + e.phase) * 1.5 : 0;
+  const body = (pic, dx = 0, dy = 0) => wet ? ctx.drawImage(pic, 0, 0, pic.width, pic.height * 0.8, -w / 2 + dx, sink - h + dy, w, h * 0.8) : ctx.drawImage(pic, -w / 2 + dx, dy - h, w, h); // in the water its feet are hidden
+  if (!wet) shadow(e.x, foot, e.r * 1.25, lean);
   const img = e.flash > 0 ? tinted(e.id, '#ffffff') : SPRITES[e.id];
   if (!img) circle(e.x, e.y, e.r, e.flash > 0 ? '#fff' : SPECIES[e.id].color); // no picture: a coloured circle
   else {
     ctx.save(); ctx.translate(x, foot); ctx.rotate(e.mode === 'chase' ? step * 0.06 : 0);
     const rim = lean?.k > 0.05 && tinted(e.id, RIM);
-    if (rim) { ctx.globalAlpha = lean.k; ctx.drawImage(rim, -w / 2 - lean.x * 2.5, -h - lean.y * 2.5, w, h); ctx.globalAlpha = 1; } // peeks out behind the body
-    ctx.drawImage(img, -w / 2, -h, w, h);
-    if (up) { ctx.globalAlpha = 0.25 + 0.3 * (1 - e.modeLeft / attackRow(e).windup); const red = tinted(e.id, '#ff2a10'); if (red) ctx.drawImage(red, -w / 2, -h, w, h); }
+    if (rim) { ctx.globalAlpha = lean.k; body(rim, -lean.x * 2.5, -lean.y * 2.5); ctx.globalAlpha = 1; } // peeks out behind the body
+    body(img);
+    if (up) { ctx.globalAlpha = 0.25 + 0.3 * (1 - e.modeLeft / attackRow(e).windup); const red = tinted(e.id, '#ff2a10'); if (red) body(red); }
     ctx.restore();
   }
+  if (wet) drawWaist(e.x, foot - h * 0.2 + sink, e.r * 1.15);
   if (e.icy && !(typeof fx3d !== 'undefined' && fx3d.on)) drawFx('frozen', time / 0.2, e.x, e.y, e.r * 2.4 + 6); // Ice Shot: almost frozen
   if (time < e.stunUntil) for (let i = 0; i < 3; i++) { // stunned: stars circle over its head
     const a = time * 7 + i * Math.PI * 2 / 3; ctx.fillStyle = i ? '#ffe27a' : '#fff'; ctx.fillRect(e.x + Math.cos(a) * e.r * 1.1 - 2, foot - size - 2 + Math.sin(a) * 4, 4, 4);
@@ -2014,7 +2349,8 @@ function drawPlayer(alpha) {
   const fx = attacking ? p.faceX : p.dirX, fy = attacking ? p.faceY : p.dirY, hand = handPos(Math.atan2(fy, fx)); // what he looks at, and where the book is
   const weapon = () => p.cls.weapon(hand.x, hand.y, Math.max(0, p.faceTime) / CAST_TIME), behind = walkRow(fx, fy) === 2; // seen from the back, his body hides the book
   const lean = arena && alpha === 1 ? lavaLean(arena, p.x, p.y + 20) : null;
-  if (alpha === 1) shadow(p.x, p.y + 20, 13, lean);
+  const wet = wades(p), sink = wet ? 6 + Math.sin(time * 4) * 1.5 : 0; // in the water your legs are hidden
+  if (alpha === 1 && !wet) shadow(p.x, p.y + 20, 13, lean);
   ctx.globalAlpha = p.dashLeft > 0 ? alpha * 0.5 : alpha; // see-through while dashing = can't be hit
   if (alpha === 1) drawOrbs(false); // the far half of the ring goes behind him
   if (behind && alpha === 1) weapon(); // not in the see-through copy, or it would show through his hood
@@ -2025,7 +2361,8 @@ function drawPlayer(alpha) {
     const F = WALK_FRAME, frame = p.moving ? Math.floor(p.walked / WALK_STEP_PX) % 8 : WALK_IDLE_FRAME;
     const rim = lean?.k > 0.05 && !white && tinted(id, RIM), body = ctx.globalAlpha;
     if (rim) { ctx.globalAlpha = body * lean.k; ctx.drawImage(rim, frame * F, walkRow(fx, fy) * F, F, F, x - F / 2 - lean.x * 1.5, y - F / 2 - lean.y * 1.5, F, F); ctx.globalAlpha = body; }
-    ctx.drawImage(img, frame * F, walkRow(fx, fy) * F, F, F, x - F / 2, y - F / 2, F, F);
+    const tall = wet ? F * 0.8 : F; ctx.drawImage(img, frame * F, walkRow(fx, fy) * F, F, tall, x - F / 2, y - F / 2 + sink, F, tall);
+    if (wet && alpha === 1) drawWaist(x, y + F * 0.3 + sink, 15);
   }
   if (!behind) weapon();
   drawOrbs(true); // the near half passes in front
@@ -2189,7 +2526,7 @@ function frame(now) {
 // ---------- Test hook: lets a script (or Claude) seed, freeze, step and inspect the game without a person ----------
 // In the browser console: game.pause(); game.seed(1); game.start('emberkit'); game.skipToWave(5); game.step(60)
 window.game = {
-  ATTACKS, MINI, BOSSES, fireReach,
+  ATTACKS, MINI, BOSSES, SHARK, fireReach,
   seed: n => { rngState = n >>> 0; },
   start: (starterId, mapId = neutralMap(SPECIES[starterId].type)) => startRun(starterId, mapId),
   pause: (on = true) => { paused = on; },
@@ -2202,9 +2539,9 @@ window.game = {
     startWave(n);
   },
   // Live objects, for reading: change them only to set up a test on purpose.
-  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, foeShots, hazards, pickups, coins, boss, exit, stats, orbs, progress,
+  peek: () => ({ state, resumeState, wave, waveTime, time, map, player, team, enemies, foeShots, hazards, pickups, coins, boss, exit, stats, orbs, progress, tide, sharks,
                  choices: state === 'LEVEL_UP' ? currentChoices.map(u => u.name) : null }),
-  isOpen, inPool, inLava: (x, y) => inLava(x, y), solidAt: (x, y) => !!arena && solidAt(arena, x, y), arenaSize: () => arena && { w: arena.w, h: arena.h }, SPECIES, SKILLS, MAPS, BASE_FORMS, MAX_TEAM,
+  isOpen, inPool, inSea, inLava: (x, y) => inLava(x, y), solidAt: (x, y) => !!arena && solidAt(arena, x, y), arenaSize: () => arena && { w: arena.w, h: arena.h }, SPECIES, SKILLS, MAPS, BASE_FORMS, MAX_TEAM,
 };
 
 showTitle();
