@@ -1,7 +1,10 @@
 // Headless play-tester: runs the real game code from index.html with no screen, and a bot that plays
 // with the real controls (arrow keys, Q dash, W/E/R skills, number keys in popups). Not invincible.
 // It steps out of the way of shots, leaps, swoops, slams and fires it can see, and dashes through rings.
+// Of the sea monsters it knows the slide's lane, bubbles that follow it, and the light that turns.
 // It walks out of the three skills of the Volcano boss, Cindermane, once their warning has locked.
+// Against the Sea boss, Tidemaw, it leaves the geyser circles, the jet's line and the wet line after it, and walks out
+// of the closing wave through the gap; when the wave is upon it and the gap is too far, it dashes through.
 // In the Volcano it dashes out of lava, and runs to the open gate when the stage timer ends.
 // At the Sea it likes dry sand and planks better than water, walks ashore when a shark it can see is after it,
 // and dashes out of a shark's ring once that stands still.
@@ -109,21 +112,41 @@ function playRun(env, starter, seed) {
     // Big areas take longer than 0.6s to leave, so deeper inside must be worse, or every way would look the same. left = px still to walk to get out, of at most `size`
     const deep = (left, size) => left > 0 ? 0.3 + 0.7 * Math.min(1, left / size) : 0; // the rim counts too: it is hit as hard as the middle
     const soon = player.speed * 0.6; // how far it walks in that time
+    const PAD = player.r + 6, across = (o, x, y) => Math.abs((y - o.y) * Math.cos(o.ang) - (x - o.x) * Math.sin(o.ang)), along = (o, x, y) => (x - o.x) * Math.cos(o.ang) + (y - o.y) * Math.sin(o.ang);
+    const line = (o, from) => dangers.push((x, y, t) => { const a = along(o, x, y); return t < from || a < -PAD || a > o.len + PAD ? 0 : deep(o.wide / 2 + PAD - across(o, x, y), o.wide / 2); }); // Tide Cutter: the jet, or the wet line
+    let out = null; // the way through the gap of Tidemaw's ring, while the bot is in it
+    const tide = (c, r, rest) => { // r = how far the wave is from the middle now, rest = seconds until it is there
+      const px = player.x - c.x, py = player.y - c.y, d = Math.hypot(px, py), off = (x, y) => { const a = Math.atan2(y - c.y, x - c.x) - c.gap; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))); };
+      const speed = r / rest, inGap = (x, y, far) => off(x, y) < c.half - Math.asin(Math.min(1, PAD / Math.max(far, 1))), ready = c.closing;
+      if (ready) dangers.push((x, y, t) => { const far = Math.hypot(x - c.x, y - c.y); return Math.abs(far - (r - speed * t)) < c.wide / 2 + PAD && !inGap(x, y, far); });
+      if (d > r + c.wide / 2 + PAD) return null;
+      if (rest < 1) dangers.push((x, y) => deep(c.column.r + PAD - Math.hypot(x - c.x, y - c.y), c.column.r));
+      if (ready && r - d < 34 && !inGap(player.x, player.y, d) && player.dashCd <= 0) return { x: d > 5 ? px : Math.cos(c.gap), y: d > 5 ? py : Math.sin(c.gap), dash: true };
+      const far = r + 45; out = { x: c.x + Math.cos(c.gap) * far - player.x, y: c.y + Math.sin(c.gap) * far - player.y }; return null;
+    };
     const bossDanger = (e, far) => { // the giants of the other maps have no row in BOSSES: it doesn't dodge their charge
-      const L = game.BOSSES[s.map]?.skills[e.attack]; if (!L || e.mode === 'windup' && e.attack !== 'quake' && e.modeLeft > L.lock) return; // not locked yet: it can't know where this goes
+      const L = game.BOSSES[s.map]?.skills[e.attack];
+      if (e.attack === 'tide' && e.mode === 'windup') { tide({ x: e.tx, y: e.ty, gap: e.gap, half: L.gap, wide: L.wide, column: L.column }, L.r, L.close); return; } // the gap shows from the start
+      if (e.attack === 'geyser' || e.attack === 'tide') return; // the rest of them lies on the ground: s.hazards
+      if (!L || e.mode === 'windup' && e.attack !== 'quake' && e.modeLeft > L.lock) return; // not locked yet: it can't know where this goes
+      if (e.attack === 'jet') { line({ x: e.x, y: e.y, ang: e.lungeAng, len: game.jetReach(e), wide: L.wide }, 0); return; }
       if (e.attack !== 'breath') { // a circle: where the pounce lands, or round the boss
         const c = e.attack === 'pounce' ? { x: e.tx, y: e.ty } : { x: e.x, y: e.y }, r = L.r + player.r + 6;
         if (Math.hypot(c.x - player.x, c.y - player.y) < r + soon) dangers.push((x, y) => deep(r - Math.hypot(x - c.x, y - c.y), r));
         return;
       }
+      turning(e, L, far);
+    };
+    const turning = (e, L, far) => { // Cindermane's fire (a wedge: `half` each side) or Gloamlure's light (a bar: `wide` across)
+      const half = L.half || 0, bar = (L.wide || 0) / 2;
       if (far > L.reach + player.r + 12 + soon) return;
       // The fan: angles count from its middle, the way the fire turns. It burns from -end to end; `back` is the back edge of the fire, and behind that is safe.
-      const end = L.sweep / 2 + L.half, back = e.mode === 'lunge' ? L.sweep * (1 - e.modeLeft / L.time) - end : -end;
+      const end = L.sweep / 2 + half, back = e.mode === 'lunge' ? L.sweep * (1 - e.modeLeft / L.time) - end : -end;
       const turn = (x, y) => { const a = (Math.atan2(y - e.y, x - e.x) - e.lungeAng) * e.side; return Math.atan2(Math.sin(a), Math.cos(a)); };
-      const width = d => Math.asin(Math.min(1, (player.r + 6) / d)); // half of the player, as an angle
+      const width = d => Math.asin(Math.min(1, (bar + player.r + 6) / d)); // half of the player (and of the bar), as an angle
       const toEdge = (x, y, d) => game.fireReach(e, Math.atan2(y - e.y, x - e.x)) + player.r + 12 - d; // px to the end of the fire (walls stop it), and a few more: aiming a skill takes a step back in
       // How long until the fire is at the player? 0 = in it: the shortest way is out behind it. Otherwise run ahead of it, or back off if there is time for that.
-      const comes = Math.max(0, (e.mode === 'windup' ? e.modeLeft : 0) + (turn(player.x, player.y) - width(far) - back - 2 * L.half) * L.time / L.sweep);
+      const comes = Math.max(0, (e.mode === 'windup' ? e.modeLeft : 0) + (turn(player.x, player.y) - width(far) - back - 2 * half) * L.time / L.sweep);
       const backOff = !comes || toEdge(player.x, player.y, far) < player.speed * comes;
       dangers.push((x, y) => {
         const d = Math.hypot(x - e.x, y - e.y), a = turn(x, y), me = width(d);
@@ -133,11 +156,21 @@ function playRun(env, starter, seed) {
       });
     };
     for (const h of s.hazards) {
+      if (h.kind === 'line') { line(h, Math.min(h.life, 0.5) - 0.1); continue; }
+      if (h.kind === 'geyser') { dangers.push((x, y, t) => t < Math.min(h.life, 0.5) - 0.1 ? 0 : deep(h.r + PAD - Math.hypot(x - h.x, y - h.y), h.r)); continue; }
+      if (h.kind === 'tide') { const dash = tide({ ...h, closing: true }, h.r, Math.max(0.01, h.life)); if (dash) return dash; continue; }
       const rx = h.x - player.x, ry = h.y - player.y, gap = Math.hypot(rx, ry) - h.r;
       if (h.kind === 'fire') { if (gap < 60) dangers.push((x, y) => Math.hypot(x - h.x, y - h.y) < h.r + player.r + 4); }
       else if (!h.hit && gap > 0 && gap < 30 && player.dashCd <= 0) return { x: rx, y: ry, dash: true }; // a ring: dash through it, towards the middle
     }
-    for (const b of s.foeShots) if (Math.hypot(b.x - player.x, b.y - player.y) < 200) dangers.push((x, y, t) => Math.hypot(b.x + b.vx * t - x, b.y + b.vy * t - y) < b.r + player.r + 6);
+    for (const b of s.foeShots) if (Math.hypot(b.x - player.x, b.y - player.y) < 200) dangers.push((x, y, t) => {
+      let { vx, vy } = b;
+      if (b.bubble) { // it turns towards wherever the bot goes, but only so fast
+        const { fly, turn } = game.ATTACKS.bubble, now = Math.atan2(vy, vx), off = Math.atan2(y - b.y, x - b.x) - now;
+        const a = now + Math.max(-turn * t / 2, Math.min(turn * t / 2, Math.atan2(Math.sin(off), Math.cos(off)))); vx = Math.cos(a) * fly; vy = Math.sin(a) * fly;
+      }
+      return Math.hypot(b.x + vx * t - x, b.y + vy * t - y) < b.r + player.r + 6;
+    });
     for (const h of s.sharks) if (h.state === 'warn' && seen(player, h.at)) { // a shark's ring bites only what stands in the water
       const left = game.SHARK.warn - h.t;
       dangers.push((x, y, t) => t >= Math.min(left, 0.5) - 0.05 && inRing(h, x, y) && wet(x, y));
@@ -148,8 +181,9 @@ function playRun(env, starter, seed) {
       if (e.boss) { bossDanger(e, far); continue; }
       const L = game.ATTACKS[e.attack];
       if (e.attack === 'slam') { const r = L.r * (e.mini ? game.MINI.reach : 1) + player.r + 6; if (far < r) dangers.push((x, y, t) => t >= Math.min(e.modeLeft, 0.5) && Math.hypot(x - e.x, y - e.y) < r); }
-      else if (L.time && (e.mode === 'lunge' || e.modeLeft <= L.windup * 0.4)) { // its aim is locked: keep out of the lane
-        const ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), len = L.speed * L.time + e.r;
+      else if (e.attack === 'beam') { if (e.mode === 'lunge' || e.modeLeft <= L.lock) turning(e, L, far); }
+      else if (L.speed && L.time && (e.mode === 'lunge' || e.modeLeft <= L.windup * 0.4)) { // its aim is locked: keep out of the lane
+        const ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), len = (e.attack === 'slide' ? game.laneLength(e) : L.speed * L.time) + e.r;
         if (far < len + 40) dangers.push((x, y) => { const along = (x - e.x) * ux + (y - e.y) * uy; return along > -e.r && along < len && Math.abs((y - e.y) * ux - (x - e.x) * uy) < e.r + player.r + 4; });
       }
     }
@@ -166,8 +200,9 @@ function playRun(env, starter, seed) {
       }
       return c;
     };
+    if (out) { wx = out.x; wy = out.y; } // out through the gap is where it wants to go now
     const w = Math.hypot(wx, wy) || 1;
-    if (!dangers.length || cost(wx / w, wy / w, 1) < 0.5) return null; // where it was going is fine
+    if (!dangers.length || cost(wx / w, wy / w, 1) < 0.5) return out && { x: wx / w, y: wy / w, dash: false }; // where it was going is fine
     let best = null, low = Infinity;
     for (let k = -1; k < 8; k++) {
       const dx = k < 0 ? 0 : Math.cos(k * Math.PI / 4), dy = k < 0 ? 0 : Math.sin(k * Math.PI / 4), liked = (dx * wx + dy * wy) / w * 0.5, c = cost(dx, dy, low + liked) - liked;

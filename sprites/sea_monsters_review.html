@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><title>Sea monsters: art review</title>
+<style>
+  body { margin: 0; background: #0d1420; color: #e3ecf2; font: 15px system-ui; text-align: center; }
+  h1 { font-size: 20px; margin: 14px 0 2px; } p { margin: 4px auto 10px; color: #a9bac6; max-width: 900px; }
+  canvas { display: block; margin: auto; max-width: 100%; cursor: crosshair; image-rendering: pixelated; }
+  .row { margin: 6px 0; } button { font: inherit; color: inherit; background: #1c2a3a; border: 1px solid #3f5870; border-radius: 6px; padding: 6px 12px; margin: 2px; cursor: pointer; }
+  button.on { background: #17707a; border-color: #7ff5df; }
+</style>
+<h1>Sea monsters (draft art, not in the game yet)</h1>
+<div class="row" id="who"></div>
+<div class="row" id="kind"></div>
+<p id="say"></p>
+<canvas id="c" width="1120" height="560"></canvas>
+<script>
+// A viewer for the draft art. Nothing here is game code: the attacks are quick sketches of the approved design, with its real times and sizes.
+const W = 1120, H = 560, SHORE = 700, TAU = Math.PI * 2;
+const KINDS = {
+  line: { name: 'Line-up', ids: [], say: 'All seven beside the two water monsters you already have (far right). Top: large. Bottom: the size they have in the game, on sand and in water.' },
+  skim: { name: 'Skimpup', ids: ['skimpup', 'breakrunner'], r: [9, 13], say: ['Crouches, shows its lane, then slides 300 px straight. Step aside and it is dizzy: that is your chance.', 'Breakrunner slides a second time straight after the first.'] },
+  bell: { name: 'Lumibell', ids: ['lumibell', 'stormbell'], r: [9, 13], say: ['Always a pair. They take turns sending a slow bubble that follows you for 4 seconds.', 'Stormbell sends two bubbles at a time.'] },
+  reef: { name: 'Reefling', ids: ['reefling', 'reefbrute'], r: [10, 14], say: ['Keeps about 140 px away and fires two water shots in a row. Very fast in the water.', 'Reefbrute fires a fan of three shots, twice.'] },
+  gloam: { name: 'Gloamlure (mini-boss)', ids: ['gloamlure', 'gloamlure'], r: [20, 20], say: 'Its lantern swells for 1 second while the whole area is shown, then a beam sweeps through it. Get behind it.' },
+};
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), say = document.getElementById('say'), img = {};
+for (const id of ['skimpup', 'breakrunner', 'lumibell', 'stormbell', 'reefling', 'reefbrute', 'gloamlure', 'drizzlet', 'torrentail', 'trainer_walk']) { img[id] = new Image(); img[id].src = id + '.png'; }
+let show = 'line', evolved = 0, clock = 0, foes = [], shots = [], hurt = 0;
+const mouse = { x: 560, y: 330 }, wiz = { x: 560, y: 330, walked: 0, row: 0, moving: false };
+const wet = x => x > SHORE;
+
+function reset() {
+  const k = KINDS[show]; shots = []; hurt = 0;
+  foes = k.ids.length ? (show === 'bell' ? [0, 1] : [0]).map(i => ({ x: 200, y: 200 + i * 160, r: k.r[evolved], id: k.ids[evolved], act: 'walk', t: 0, ang: 0, left: 0, turn: i, n: 0 })) : [];
+  say.textContent = Array.isArray(k.say) ? k.say[evolved] : k.say;
+  for (const b of document.querySelectorAll('button')) b.classList.toggle('on', b.dataset.k === show || b.dataset.e === String(evolved));
+  document.getElementById('kind').style.visibility = Array.isArray(k.say) ? 'visible' : 'hidden';
+}
+function button(box, text, data, pick) { const b = document.createElement('button'); b.textContent = text; Object.assign(b.dataset, data); b.onclick = () => { pick(); reset(); }; document.getElementById(box).append(b); }
+for (const k in KINDS) button('who', KINDS[k].name, { k }, () => { show = k; });
+button('kind', 'Normal', { e: 0 }, () => { evolved = 0; }); button('kind', 'Evolved', { e: 1 }, () => { evolved = 1; });
+cv.onmousemove = e => { const b = cv.getBoundingClientRect(); mouse.x = (e.clientX - b.left) * W / b.width; mouse.y = (e.clientY - b.top) * H / b.height; };
+
+const go = (f, act) => { f.act = act; f.t = 0; };
+const walk = (f, a, v, dt) => { f.x = Math.max(30, Math.min(W - 30, f.x + Math.cos(a) * v * dt)); f.y = Math.max(60, Math.min(H - 20, f.y + Math.sin(a) * v * dt)); };
+function think(f, dt) {
+  const dx = wiz.x - f.x, dy = wiz.y - f.y, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx); f.t += dt;
+  if (show === 'skim') {
+    if (f.act === 'walk') { walk(f, a, d < 60 ? 0 : 80, dt); if (d < 240 && f.t > 0.8) { go(f, 'crouch'); f.ang = a; f.n = 0; } }
+    else if (f.act === 'crouch' && f.t > 0.6) { go(f, 'slide'); f.hit = false; }
+    else if (f.act === 'slide') { walk(f, f.ang, 300 / 0.45, dt); if (d < 24 && !f.hit) { f.hit = true; hurt = 0.3; } if (f.t > 0.45) { if (evolved && !f.n++) { f.ang = a; go(f, 'slide'); f.hit = false; } else go(f, f.hit ? 'walk' : 'dizzy'); } }
+    else if (f.act === 'dizzy' && f.t > 1.2) go(f, 'walk');
+  } else if (show === 'bell') {
+    walk(f, a + (f.turn ? 0.5 : -0.5), d > 190 ? 45 : d < 150 ? -45 : 0, dt);
+    if ((clock + f.turn * 1.5) % 3 < f.last) for (let i = 0; i <= evolved; i++) shots.push({ kind: 'bubble', x: f.x + i * 26 - evolved * 13, y: f.y - 14, life: 4 });
+    f.last = (clock + f.turn * 1.5) % 3;
+  } else if (show === 'reef') {
+    const v = wet(f.x) ? 190 : 65; if (d > 155) walk(f, a, v, dt); else if (d < 125) walk(f, a, -v, dt);
+    if (f.act === 'walk' && f.t > 1.2 && d < 230) { go(f, 'crouch'); f.n = 0; }
+    else if (f.act === 'crouch' && f.t > 0.5) { for (const o of evolved ? [-0.3, 0, 0.3] : [0]) shots.push({ kind: 'spit', x: f.x, y: f.y - 8, vx: Math.cos(a + o) * 230, vy: Math.sin(a + o) * 230, life: 1.6 }); if (f.n++) go(f, 'walk'); else f.t = 0.22; }
+  } else if (show === 'gloam') {
+    if (f.act === 'walk') { if (d > 90) walk(f, a, 55, dt); if (d < 280 && f.t > 1.5) { go(f, 'crouch'); f.ang = a; } }
+    else if (f.act === 'crouch' && f.t > 1) { go(f, 'beam'); f.hit = false; }
+    else if (f.act === 'beam') { const b = beamAng(f), m = lantern(f), px = wiz.x - m.x, py = wiz.y - m.y, along = px * Math.cos(b) + py * Math.sin(b), off = Math.abs(py * Math.cos(b) - px * Math.sin(b)); if (!f.hit && along > 0 && along < 300 && off < 28) { f.hit = true; hurt = 0.3; } if (f.t > 1.6) go(f, 'walk'); }
+  }
+}
+const SWEEP = 70 * Math.PI / 180, beamAng = f => f.ang - SWEEP / 2 + SWEEP * Math.min(1, f.t / 1.6), lantern = f => ({ x: f.x, y: f.y + f.r * 1.15 - f.r * 3.4 * 0.9 });
+
+function update(dt) {
+  clock += dt; hurt = Math.max(0, hurt - dt);
+  const dx = mouse.x - wiz.x, dy = mouse.y - wiz.y, d = Math.hypot(dx, dy), v = 160 * (wet(wiz.x) ? 0.6 : 1); wiz.moving = d > 4;
+  if (wiz.moving) { const s = Math.min(d, v * dt); wiz.x += dx / d * s; wiz.y += dy / d * s; wiz.walked += s; wiz.row = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : dy > 0 ? 0 : 2; }
+  foes.forEach(f => think(f, dt));
+  for (const s of shots) {
+    s.life -= dt; const a = Math.atan2(wiz.y - s.y, wiz.x - s.x);
+    if (s.kind === 'bubble') { s.x += Math.cos(a) * 70 * dt; s.y += Math.sin(a) * 70 * dt; } else { s.x += s.vx * dt; s.y += s.vy * dt; }
+    if (Math.hypot(wiz.x - s.x, wiz.y - s.y) < 18) { s.life = 0; hurt = 0.3; }
+  }
+  shots = shots.filter(s => s.life > 0);
+}
+
+// The floor: moonlit sand, a foam line and water, painted once
+const floor = document.createElement('canvas'); floor.width = W; floor.height = H;
+{ const g = floor.getContext('2d'), edge = y => SHORE + Math.round(Math.sin(y / 47) * 14 + Math.sin(y / 19) * 6);
+  for (let y = 0; y < H; y += 4) for (let x = 0; x < W; x += 4) { const n = Math.random(), e = x - edge(y); g.fillStyle = e > 6 ? (n > 0.985 ? '#3f7f9c' : `rgb(${22 + n * 5},${62 - e / 14 + n * 6},${92 - e / 16 + n * 6})`) : e > -2 ? '#a9cdd6' : e > -26 ? '#74613f' : n > 0.99 ? '#d8c79c' : `rgb(${132 + n * 9},${111 + n * 8},${76 + n * 6})`; g.fillRect(x, y, 4, 4); } }
+
+function glow(x, y, r, color, a) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a; const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, color); g.addColorStop(1, '#0000'); ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2); ctx.restore(); }
+function monster(id, x, foot, size, pose = {}) {
+  if (!img[id].naturalWidth) return;
+  const deep = wet(x), step = Math.sin(clock * 9 + x), bob = deep ? Math.sin(clock * 4) * 1.5 : 0, w = size * (pose.sx || 1 + step * 0.04), h = size * (pose.sy || 1 - step * 0.04);
+  if (!deep) { ctx.fillStyle = '#0006'; ctx.beginPath(); ctx.ellipse(x, foot, size * 0.36, size * 0.12, 0, 0, TAU); ctx.fill(); }
+  ctx.save(); ctx.translate(x, foot + bob); ctx.rotate(pose.tilt || 0); ctx.imageSmoothingEnabled = false;
+  deep ? ctx.drawImage(img[id], 0, 0, 32, 26, -w / 2, -h * 0.88, w, h * 0.81) : ctx.drawImage(img[id], -w / 2, -h, w, h); ctx.restore();
+  if (deep) { ctx.strokeStyle = '#cfeef4'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(x, foot - size * 0.07 + bob, size * 0.36, size * 0.09, 0, 0, TAU); ctx.stroke(); }
+}
+function drawFoe(f) {
+  const size = f.r * 3.4, foot = f.y + f.r * 1.15, up = f.act === 'crouch', slide = f.act === 'slide', dizzy = f.act === 'dizzy';
+  if (show === 'skim' && up) { ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.ang); ctx.fillStyle = '#ff3a2055'; ctx.fillRect(0, -f.r, 300, f.r * 2); ctx.fillStyle = '#ff3a2077'; ctx.fillRect(0, -f.r, 300 * f.t / 0.6, f.r * 2); ctx.restore(); }
+  if (slide) for (let i = 1; i < 9; i++) { ctx.fillStyle = `rgba(200,240,248,${0.7 - i * 0.08})`; const s = 14 - i; ctx.fillRect(f.x - Math.cos(f.ang) * i * 11 + Math.random() * 8 - 4 - s / 2, foot - Math.sin(f.ang) * i * 11 + Math.random() * 8 - 8, s, s * 0.6); }
+  monster(f.id, f.x + (up ? Math.sin(clock * 70) * 1.5 : 0), foot, size, up ? { sx: 1.18, sy: 0.82 } : slide ? { sx: 1.12, sy: 0.9 } : dizzy ? { tilt: Math.sin(clock * 6) * 0.2 } : {});
+  if (dizzy) for (let i = 0; i < 3; i++) { const a = clock * 7 + i * TAU / 3; ctx.fillStyle = i ? '#ffe27a' : '#fff'; ctx.fillRect(f.x + Math.cos(a) * f.r * 1.1 - 2, foot - size - 2 + Math.sin(a) * 4, 4, 4); }
+  if (show === 'bell') glow(f.x, f.y - 6, f.r * 4, '#3fe0d0', 0.22 + 0.06 * Math.sin(clock * 3 + f.turn * 3));
+  if (show === 'gloam') { const m = lantern(f), k = up ? 1 + f.t * 1.6 : f.act === 'beam' ? 2.2 : 1; glow(m.x, m.y, 70 * k, '#ffb84a', 0.5); glow(m.x, m.y, 16 * k, '#fff3c0', 0.8); }
+}
+function draw() {
+  ctx.drawImage(floor, 0, 0);
+  if (show === 'line') {
+    const ids = ['skimpup', 'breakrunner', 'lumibell', 'stormbell', 'reefling', 'reefbrute', 'gloamlure', 'drizzlet', 'torrentail'], r = [9, 13, 9, 13, 10, 14, 20, 9, 13];
+    ctx.fillStyle = '#0d1420cc'; ctx.fillRect(0, 0, W, 214); ctx.textAlign = 'center'; ctx.font = '14px system-ui';
+    ids.forEach((id, i) => { const x = 64 + i * 124; ctx.imageSmoothingEnabled = false; ctx.drawImage(img[id], x - 56, 40 + Math.sin(clock * 3 + i) * 3, 112, 112); ctx.fillStyle = i > 6 ? '#8fa3b3' : '#e3ecf2'; ctx.fillText(id[0].toUpperCase() + id.slice(1), x, 184); });
+    ids.forEach((id, i) => { const s = r[i] * 3.4; monster(id, 50 + i * 74, 330, s); monster(id, 760 + i % 5 * 78, i < 5 ? 330 : 440, s); });
+  }
+  for (const f of foes) if (show === 'gloam' && f.act !== 'walk') { // the whole area of the beam, then the beam
+    const m = lantern(f); ctx.fillStyle = f.act === 'crouch' ? `rgba(255,70,40,${0.15 + f.t * 0.2})` : 'rgba(255,70,40,0.12)'; ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.arc(m.x, m.y, 300, f.ang - SWEEP / 2 - 0.06, f.ang + SWEEP / 2 + 0.06); ctx.fill();
+  }
+  const standing = [...foes.map(f => ({ y: f.y, d: () => drawFoe(f) })), { y: wiz.y, d: drawWizard }]; standing.sort((a, b) => a.y - b.y).forEach(s => s.d());
+  for (const f of foes) if (f.act === 'beam') { const m = lantern(f); ctx.save(); ctx.translate(m.x, m.y); ctx.rotate(beamAng(f)); ctx.globalCompositeOperation = 'lighter'; for (const [w, c] of [[36, '#ff9a2a55'], [22, '#ffd05088'], [8, '#fffbe0']]) { ctx.fillStyle = c; ctx.fillRect(0, -w / 2, 300, w); } ctx.restore(); }
+  for (const s of shots) if (s.kind === 'bubble') { const w = Math.sin(clock * 6 + s.life) * 1.2; glow(s.x, s.y, 34, '#6ff0e0', 0.35); ctx.fillStyle = '#7ff5df44'; ctx.strokeStyle = '#d8fff8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(s.x, s.y, 12 + w, 12 - w, 0, 0, TAU); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#fff'; ctx.fillRect(s.x - 6, s.y - 7, 4, 3); }
+    else { glow(s.x, s.y, 26, '#5af', 0.4); ctx.fillStyle = '#4fc3ea'; ctx.beginPath(); ctx.arc(s.x, s.y, 7, 0, TAU); ctx.fill(); ctx.fillStyle = '#e8fbff'; ctx.beginPath(); ctx.arc(s.x, s.y, 3, 0, TAU); ctx.fill(); }
+  if (show === 'gloam') { ctx.save(); ctx.globalCompositeOperation = 'multiply'; const f = foes[0], g = ctx.createRadialGradient(f.x, f.y - 30, 60, f.x, f.y - 30, 420); g.addColorStop(0, '#fff'); g.addColorStop(1, '#4a5a80'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore(); }
+  if (hurt) { ctx.fillStyle = `rgba(255,30,20,${hurt * 0.6})`; ctx.fillRect(0, 0, W, H); }
+}
+function drawWizard() {
+  if (show === 'line' || !img.trainer_walk.naturalWidth) return;
+  const deep = wet(wiz.x), frame = wiz.moving ? Math.floor(wiz.walked / 16) % 8 : 2; ctx.imageSmoothingEnabled = false;
+  if (!deep) { ctx.fillStyle = '#0006'; ctx.beginPath(); ctx.ellipse(wiz.x, wiz.y + 20, 13, 4, 0, 0, TAU); ctx.fill(); }
+  ctx.drawImage(img.trainer_walk, frame * 48, wiz.row * 48, 48, deep ? 38 : 48, wiz.x - 24, wiz.y - 24 + (deep ? 6 : 0), 48, deep ? 38 : 48);
+}
+let last = 0; function loop(t) { const dt = Math.min(0.05, (t - last) / 1000); last = t; if (show !== 'line') update(dt); else clock += dt; draw(); requestAnimationFrame(loop); }
+reset(); requestAnimationFrame(loop);
+</script></html>
