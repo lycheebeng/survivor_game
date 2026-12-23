@@ -2,6 +2,25 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-23: The Air, part 1: floating islands and wind
+
+- **What** (`index.html`, map in `maps/cloud.js`): after Tidemaw the run goes on to a third map (`RUN` `:806`).
+  - **Falling:** walking stops at an edge, but a dash, a hit or the wind can take you over it. You wobble for a moment, then fall, lose some health and land back inland (`airStep` `:528`, `landingAt` `:543`). A dash crosses the sky. All numbers are in `AIR` (`:454`).
+  - **Bridges:** the wooden ones shake, then fall when stage 2 and stage 3 start (`resetSky` `:486`).
+  - **Wind:** a warning first, then a push for you and half of it for monsters (`windStep` `:520`). Strong pushes can throw walking monsters off the edge, and they pay like any other kill (`fallOff` `:512`).
+  - **Between the maps:** a new cliff view of the islands after Tidemaw (`maps/lookout.js`).
+- **Why:** you chose the floating islands; this part is the ground to fight on. It still has the old air monsters and a giant as boss. Your new monsters and Gravewing come in parts 2 and 3.
+- **Two bugs found, both with a test now:**
+  - The giant stood still for 9 minutes, jammed between two pillars that are 45 px apart (found by the test games). Pillars now push big bodies less (`SLIM` `:495`).
+  - Walking monsters got stuck for good at some island corners (found by a separate review). Their route was planned in 32 px squares, too coarse for the curved edges. It now uses 16 px squares and only steps they can really walk (`groundField` `:598`, `groundAngle` `:654`, `chaseAngle` `:669`). The test walks from spots all over the map to 8 places, in all 3 stages.
+- **Small fixes from the review:** you no longer keep swaying in the corridor if you wobbled at the gate (`clearField` `:948`), and the title (`:35`) no longer says you can step off an island.
+- **Checked:** 117 arena and 191 combat tests, 5 full runs, pictures.
+- **The test bot** knows the sky, the bridges and the wind (`noFoot` `:60`, `skyNow` `:82`, `goTo` `:128`, `offTheEdge` `:140` in `tools/sim.js`), and a run may last 40 game minutes.
+- **Balance** (40 full runs): 10 reached the Air and 8 of them won, so it is too easy for a last map until parts 2 and 3 are in. The bot rarely falls (about once in 10 visits).
+- **To play it straight away:** `game.arrive('emberkit', 'cloud')` in the console. You are weaker there than after a full run (no shrine upgrades or shop items): the bot won 3 of 24.
+- **Not known:** how the wind and the wobble feel to you, the sound, and the look without WebGL.
+- **Skills:** brainstorming, writing-plans, executing-plans, test-driven-development, systematic-debugging (the stuck giant), game-visuals, level-design, verify. "veru cool proceed" started the build.
+
 ## 2026-12-23: One long run, from the Volcano to the Sea
 
 - **What** (`index.html`): the Volcano and the Sea are now one run (`RUN` `:659`).
