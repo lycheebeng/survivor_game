@@ -1,6 +1,7 @@
 // Headless play-tester: runs the real game code from index.html with no screen, and a bot that plays
 // with the real controls (arrow keys, Q dash, W/E/R skills, number keys in popups). Not invincible.
 // It steps out of the way of shots, leaps, swoops, slams and fires it can see, and dashes through rings.
+// Of the sea monsters it knows the slide's lane, bubbles that follow it, and the light that turns.
 // It walks out of the three skills of the Volcano boss, Cindermane, once their warning has locked.
 // In the Volcano it dashes out of lava, and runs to the open gate when the stage timer ends.
 // At the Sea it likes dry sand and planks better than water, walks ashore when a shark it can see is after it,
@@ -116,14 +117,18 @@ function playRun(env, starter, seed) {
         if (Math.hypot(c.x - player.x, c.y - player.y) < r + soon) dangers.push((x, y) => deep(r - Math.hypot(x - c.x, y - c.y), r));
         return;
       }
+      turning(e, L, far);
+    };
+    const turning = (e, L, far) => { // Cindermane's fire (a wedge: `half` each side) or Gloamlure's light (a bar: `wide` across)
+      const half = L.half || 0, bar = (L.wide || 0) / 2;
       if (far > L.reach + player.r + 12 + soon) return;
       // The fan: angles count from its middle, the way the fire turns. It burns from -end to end; `back` is the back edge of the fire, and behind that is safe.
-      const end = L.sweep / 2 + L.half, back = e.mode === 'lunge' ? L.sweep * (1 - e.modeLeft / L.time) - end : -end;
+      const end = L.sweep / 2 + half, back = e.mode === 'lunge' ? L.sweep * (1 - e.modeLeft / L.time) - end : -end;
       const turn = (x, y) => { const a = (Math.atan2(y - e.y, x - e.x) - e.lungeAng) * e.side; return Math.atan2(Math.sin(a), Math.cos(a)); };
-      const width = d => Math.asin(Math.min(1, (player.r + 6) / d)); // half of the player, as an angle
+      const width = d => Math.asin(Math.min(1, (bar + player.r + 6) / d)); // half of the player (and of the bar), as an angle
       const toEdge = (x, y, d) => game.fireReach(e, Math.atan2(y - e.y, x - e.x)) + player.r + 12 - d; // px to the end of the fire (walls stop it), and a few more: aiming a skill takes a step back in
       // How long until the fire is at the player? 0 = in it: the shortest way is out behind it. Otherwise run ahead of it, or back off if there is time for that.
-      const comes = Math.max(0, (e.mode === 'windup' ? e.modeLeft : 0) + (turn(player.x, player.y) - width(far) - back - 2 * L.half) * L.time / L.sweep);
+      const comes = Math.max(0, (e.mode === 'windup' ? e.modeLeft : 0) + (turn(player.x, player.y) - width(far) - back - 2 * half) * L.time / L.sweep);
       const backOff = !comes || toEdge(player.x, player.y, far) < player.speed * comes;
       dangers.push((x, y) => {
         const d = Math.hypot(x - e.x, y - e.y), a = turn(x, y), me = width(d);
@@ -137,7 +142,14 @@ function playRun(env, starter, seed) {
       if (h.kind === 'fire') { if (gap < 60) dangers.push((x, y) => Math.hypot(x - h.x, y - h.y) < h.r + player.r + 4); }
       else if (!h.hit && gap > 0 && gap < 30 && player.dashCd <= 0) return { x: rx, y: ry, dash: true }; // a ring: dash through it, towards the middle
     }
-    for (const b of s.foeShots) if (Math.hypot(b.x - player.x, b.y - player.y) < 200) dangers.push((x, y, t) => Math.hypot(b.x + b.vx * t - x, b.y + b.vy * t - y) < b.r + player.r + 6);
+    for (const b of s.foeShots) if (Math.hypot(b.x - player.x, b.y - player.y) < 200) dangers.push((x, y, t) => {
+      let { vx, vy } = b;
+      if (b.bubble) { // it turns towards wherever the bot goes, but only so fast
+        const { fly, turn } = game.ATTACKS.bubble, now = Math.atan2(vy, vx), off = Math.atan2(y - b.y, x - b.x) - now;
+        const a = now + Math.max(-turn * t / 2, Math.min(turn * t / 2, Math.atan2(Math.sin(off), Math.cos(off)))); vx = Math.cos(a) * fly; vy = Math.sin(a) * fly;
+      }
+      return Math.hypot(b.x + vx * t - x, b.y + vy * t - y) < b.r + player.r + 6;
+    });
     for (const h of s.sharks) if (h.state === 'warn' && seen(player, h.at)) { // a shark's ring bites only what stands in the water
       const left = game.SHARK.warn - h.t;
       dangers.push((x, y, t) => t >= Math.min(left, 0.5) - 0.05 && inRing(h, x, y) && wet(x, y));
@@ -148,8 +160,9 @@ function playRun(env, starter, seed) {
       if (e.boss) { bossDanger(e, far); continue; }
       const L = game.ATTACKS[e.attack];
       if (e.attack === 'slam') { const r = L.r * (e.mini ? game.MINI.reach : 1) + player.r + 6; if (far < r) dangers.push((x, y, t) => t >= Math.min(e.modeLeft, 0.5) && Math.hypot(x - e.x, y - e.y) < r); }
-      else if (L.time && (e.mode === 'lunge' || e.modeLeft <= L.windup * 0.4)) { // its aim is locked: keep out of the lane
-        const ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), len = L.speed * L.time + e.r;
+      else if (e.attack === 'beam') { if (e.mode === 'lunge' || e.modeLeft <= L.lock) turning(e, L, far); }
+      else if (L.speed && L.time && (e.mode === 'lunge' || e.modeLeft <= L.windup * 0.4)) { // its aim is locked: keep out of the lane
+        const ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), len = (e.attack === 'slide' ? game.laneLength(e) : L.speed * L.time) + e.r;
         if (far < len + 40) dangers.push((x, y) => { const along = (x - e.x) * ux + (y - e.y) * uy; return along > -e.r && along < len && Math.abs((y - e.y) * ux - (x - e.x) * uy) < e.r + player.r + 4; });
       }
     }

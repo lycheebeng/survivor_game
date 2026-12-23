@@ -1,5 +1,17 @@
 // Combat tests that need a running game: node tools/combat_tests.js  (exit code 1 if any fail)
 // Only some of them: node tools/combat_tests.js shark
+const PARTS = 2; // without a name it starts itself this many times, each with its share of the tests
+if (!process.argv[2] && !process.env.PART) {
+  const CLAIMS = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'tests-')); // a test is taken by whoever makes its folder in here first, so no part sits idle
+  const part = i => new Promise(done => {
+    let out = ''; const p = require('child_process').spawn(process.execPath, [__filename], { env: { ...process.env, PART: String(i), CLAIMS }, stdio: ['ignore', 'pipe', 'inherit'] });
+    p.stdout.on('data', d => { out += d; }); p.on('close', code => done({ out, code }));
+  });
+  Promise.all(Array.from({ length: PARTS }, (_, i) => part(i))).then(all => { for (const a of all) process.stdout.write(a.out); const taken = require('fs').readdirSync(CLAIMS).length, told = all.reduce((n, a) => n + (a.out.match(/^(PASS|FAIL) /gm) || []).length, 0); require('fs').rmSync(CLAIMS, { recursive: true });
+    if (told !== taken) console.log(`FAIL ${taken} tests were started but only ${told} gave a result`);
+    process.exit(told === taken && all.every(a => a.code === 0) ? 0 : 1); });
+  return;
+}
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
@@ -45,9 +57,13 @@ function duel(dx, dy, id, more = [], map = 'cloud') {
 }
 const away = (p, e) => Math.hypot(e.x - p.x, e.y - p.y);
 const until = (game, ok, max = 600) => { let n = 0; while (!ok() && n < max) { game.step(1); n++; } return n; }; // steps until ok(); returns how many
-const results = [];
-function test(name, fn) { if (process.argv[2] && !name.includes(process.argv[2])) return; let msg; try { msg = fn(); } catch (e) { msg = 'crashed: ' + e.message; } results.push(!msg); console.log(msg ? 'FAIL' : 'PASS', name, msg ? '- ' + msg : ''); }
+const claim = n => { try { fs.mkdirSync(path.join(process.env.CLAIMS, String(n))); return true; } catch (err) { if (err.code === 'EEXIST') return false; throw err; } };
+const results = []; let count = 0;
+function test(name, fn) { if (process.argv[2] ? !name.includes(process.argv[2]) : !claim(count++)) return; let msg; try { msg = fn(); } catch (e) { msg = 'crashed: ' + e.message; } results.push(!msg); console.log(msg ? 'FAIL' : 'PASS', name, msg ? '- ' + msg : ''); }
 
+test('no two functions in index.html share a name: the second would silently replace the first', () => {
+  const names = [...script.matchAll(/^function (\w+)/gm)].map(m => m[1]), twice = names.filter((n, i) => names.indexOf(n) !== i); return twice.length ? `twice: ${twice}` : '';
+});
 test('basic shots leave the trainer, towards the enemy, and he turns to face it', () => {
   const { game, t, p, e } = scene(-150, 0); e.speed = 0; e.lungeCd = 1e9;
   for (let i = 0; i < 90 && !t.shots().length; i++) game.step(1);
@@ -267,7 +283,7 @@ test("a Thornwarden's warning also shows how far its ring will run; a Sproutle's
   return got === '70,180,true' ? '' : `widest circles: ${got}`;
 });
 test('every monster attack can be drawn from start to end, and so can your death', () => {
-  for (const id of ['emberkit', 'drizzlet', 'gustling', 'sproutle', 'blazefang', 'torrentail', 'galeraptor', 'thornwarden']) for (const mini of [false, true]) {
+  for (const id of ['emberkit', 'drizzlet', 'gustling', 'sproutle', 'blazefang', 'torrentail', 'galeraptor', 'thornwarden', 'skimpup', 'breakrunner', 'lumibell', 'stormbell', 'reefling', 'reefbrute', 'gloamlure']) for (const mini of [false, true]) {
     const { game, t, p, e } = duel(60, 0, id); strictScreen(t); e.mini = mini; let attacked = false;
     try {
       for (let i = 0; i < 240; i++) { game.step(1); t.ev('draw')(); if (e.mode === 'rest') attacked = true; }
@@ -976,5 +992,160 @@ test('you can see through the ship while you are behind it', () => {
   const at = (x, y) => { p.x = x; p.y = y; t.ev('__ship = null; draw()'); return t.ev('__ship'); }, x = 25 * 32, y = 17 * 32;
   const front = at(x, y + 90), far = at(x + 420, y), behind = at(x - 100, y - 130);
   return front === 1 && far === 1 && behind > 0.2 && behind < 0.7 ? '' : `in front ${front}, beside ${far}, behind ${behind}`;
+});
+// ---- The Sea's own monsters ----
+const spire = id => { const s = duel(240, 0, id, [], 'volcano'); s.e.x = 500; s.p.x = 740; s.e.y = s.p.y = 208; s.e.r = Math.min(s.e.r, 14); s.p.lavaCd = 1e9; return s; }; // a rock spire stands between you, from x = 608
+const slider = (dx, dy = 0, id = 'skimpup') => { const s = duel(dx, dy, id); s.e.speed = 0; return s; };
+const aside = (s, dir = 1) => { s.p.y += dir * (s.e.r + s.p.r + 6); }; // one step out of its lane
+test('Skimpup slide: a 0.6 s warning, then 300 px in a straight line, and only one hit', () => {
+  const s = slider(200), { game, p, e } = s, hp = p.hp; game.step(1); if (e.mode !== 'windup' || e.attack !== 'slide') return `it is in ${e.mode} ${e.attack}`;
+  const warn = until(game, () => e.mode === 'lunge'); if (Math.abs(warn - 36) > 2) return `warned ${warn} frames`;
+  const x = e.x, y = e.y; let hits = 0, last = p.hp; until(game, () => { if (p.hp < last) hits++; last = p.hp; return e.mode !== 'lunge'; });
+  if (Math.abs(x - e.x - 300) > 10 || Math.abs(e.y - y) > 1) return `slid ${x - e.x}, ${e.y - y}`;
+  return hits === 1 && Math.abs(hp - p.hp - e.dmg) < 0.5 ? '' : `${hits} hits, ${hp - p.hp} HP`;
+});
+test('Skimpup slide: a slowed one still slides 300 px and hits once', () => {
+  const { game, p, e } = slider(200); e.slowBy = 0.4; e.slowUntil = 1e9; until(game, () => e.mode === 'lunge'); const x = e.x, hp = p.hp; until(game, () => e.mode !== 'lunge');
+  return Math.abs(x - e.x - 300) < 10 && Math.abs(hp - p.hp - e.dmg) < 0.5 ? '' : `slid ${x - e.x}, cost ${hp - p.hp}`;
+});
+test('Skimpup slide: one step aside after the aim locks is enough, and then it is dizzy for 1.2 s', () => {
+  const s = slider(200), { game, p, e } = s; until(game, () => e.mode === 'windup' && e.modeLeft < 0.2); aside(s); const hp = p.hp; until(game, () => e.mode === 'rest');
+  if (p.hp < hp) return 'it still hit'; if (!e.dizzy) return 'not dizzy';
+  const rest = until(game, () => e.mode !== 'rest'); return Math.abs(rest - 72) <= 2 && !e.dizzy ? '' : `rested ${rest} frames, dizzy ${e.dizzy}`;
+});
+test('Skimpup slide: after a hit it rests only 0.5 s and is not dizzy', () => {
+  const { game, e } = slider(200); until(game, () => e.mode === 'rest'); if (e.dizzy) return 'dizzy';
+  const rest = until(game, () => e.mode !== 'rest'); return Math.abs(rest - 30) <= 2 ? '' : `rested ${rest} frames`;
+});
+test('Skimpup slide: a rock stops it, dizzy for 2 s, where the warning ended', () => {
+  const { game, t, p, e } = spire('skimpup'), hp = p.hp; wind(e, 'slide', 0.6); game.step(1); const lane = t.ev('laneLength(enemies[0])');
+  until(game, () => e.mode === 'rest'); if (!e.dizzy || p.hp < hp) return `dizzy ${e.dizzy}, you lost ${hp - p.hp}`;
+  if (Math.abs(e.x - 500 - lane) > 9 || Math.abs(lane - (108 - e.r)) > 5) return `slid ${e.x - 500}, warned ${lane}`;
+  const rest = until(game, () => e.mode !== 'rest'); return Math.abs(rest - 120) <= 2 ? '' : `rested ${rest} frames`;
+});
+test('Breakrunner slides a second time after a new warning, Skimpup does not', () => {
+  for (const [id, want] of [['skimpup', 1], ['breakrunner', 2]]) {
+    const { game, e } = slider(200, 0, id); let n = 0, was = 'chase', warn = 0; until(game, () => { if (e.mode === 'lunge' && was !== 'lunge') n++; if (n === 1 && e.mode === 'windup') warn++; was = e.mode; return e.mode === 'rest'; });
+    if (n !== want || (n === 2 && Math.abs(warn - 21) > 2)) return `${id}: ${n} slides, second warning ${warn} frames`;
+  }
+  const { game, e } = spire('breakrunner'); wind(e, 'slide', 0.6); let n = 0, was = ''; until(game, () => { if (e.mode === 'lunge' && was !== 'lunge') n++; was = e.mode; return e.mode === 'rest'; });
+  return n === 1 ? '' : `a rock did not stop it: ${n} slides`;
+});
+const seats = (r, ok) => { // random places on the Sea where a monster of size r fits, with a random direction. Its own dice, so the game's stay the same
+  const { game, t } = load(); game.seed(1); game.start('emberkit', 'sea'); t.noSpawns(); game.peek().team.length = 0; game.peek().player.hp = game.peek().player.maxHp = 1e9;
+  let R = 777; const dice = () => (R = (R * 1103515245 + 12345) % 2147483648) / 2147483648, W = t.ev('arena.w'), H = t.ev('arena.h');
+  const next = () => { for (;;) { const x = 60 + dice() * (W - 120), y = 60 + dice() * (H - 120); if (!t.ev(`touchesSolid(arena, ${x}, ${y}, ${r})`)) return { x, y, ang: dice() * 6.283 }; } };
+  return { game, t, p: game.peek().player, dice, next };
+};
+test('a slide never goes further than its lane shows, also past a rock corner and on a slow computer', () => {
+  const { game, t, p, next } = seats(14);
+  for (const dt of [1 / 60, 1 / 20]) for (let i = 0; i < 1500; i++) {
+    const { x, y, ang } = next(); t.ev('enemies.length = 0'); const e = t.spawnEnemy('skimpup'); Object.assign(e, { x, y, hp: 1e9 }); wind(e, 'slide', 0.01); e.lungeAng = ang; const lane = game.laneLength(e); let far = 0;
+    for (let n = 0; n < 60 && e.mode !== 'rest'; n++) { p.x = x - Math.cos(ang) * 400; p.y = y - Math.sin(ang) * 400; t.ev(`waveTime = 0; update(${dt})`); if (e.mode === 'lunge' || e.mode === 'rest') far = Math.max(far, (e.x - x) * Math.cos(ang) + (e.y - y) * Math.sin(ang)); }
+    if (far > lane + 12) return `the lane showed ${lane} px, it slid ${far.toFixed(0)} px (${Math.round(1 / dt)} pictures a second)`;
+  }
+  return '';
+});
+test('one slide hurts you once, also when you run away along its lane', () => {
+  for (const [id, most] of [['skimpup', 1], ['breakrunner', 2]]) for (const v of [102, 170]) for (let d = 30; d < 250; d += 20) {
+    const { game, p, e } = duel(-d, 0, id); e.speed = 0; wind(e, 'slide', 0.6); e.lungeAng = 0; let hits = 0, last = p.hp;
+    until(game, () => { p.x += v / 60; if (e.mode === 'chase') return true; if (p.hp < last) hits++; last = p.hp; return false; }, 900); if (hits > most) return `${id} hit ${hits} times, from ${d} px at speed ${v}`;
+  }
+  return '';
+});
+const bubbles = game => game.peek().foeShots.filter(s => s.bubble);
+test('Lumibell bubble: 70 px/s, comes after you, gone after 4 s, half a hit', () => {
+  const { game, p, e } = duel(240, 0, 'lumibell'); e.speed = 0; until(game, () => bubbles(game).length); const b = bubbles(game)[0]; if (!b) return 'no bubble';
+  e.lungeCd = 99; p.y += 300; p.x -= 100; const x = b.x, y = b.y, d = Math.hypot(b.x - p.x, b.y - p.y); game.step(1); const v = Math.hypot(b.x - x, b.y - y) * 60; if (Math.abs(v - 70) > 1) return `flew ${v} px/s`;
+  game.step(119); if (b.y - y < 60) return `did not turn towards you: ${b.y - y}`; if (d - Math.hypot(b.x - p.x, b.y - p.y) < 90) return 'did not come closer';
+  const more = until(game, () => !bubbles(game).length); if (Math.abs(more - 119) > 3) return `lived ${more + 121} frames`;
+  const s = duel(100, 0, 'lumibell'), hp = s.p.hp; s.e.speed = 0; until(s.game, () => bubbles(s.game).length); s.e.lungeCd = 99; until(s.game, () => !bubbles(s.game).length);
+  return Math.abs(hp - s.p.hp - s.e.dmg / 2) < 0.5 ? '' : `cost ${hp - s.p.hp} of ${s.e.dmg}`;
+});
+test('Lumibell bubble: bursts on a wall, and a dash goes through it', () => {
+  const { game, p, e } = spire('lumibell'), hp = p.hp; wind(e, 'bubble', 0.1); until(game, () => bubbles(game).length); e.lungeCd = 99; const b = bubbles(game)[0]; if (!b) return 'no bubble';
+  const n = until(game, () => !bubbles(game).length); if (n > 120 || b.x > 612 || p.hp < hp) return `gone after ${n} frames at ${b.x}`;
+  const s = duel(60, 0, 'lumibell'), was = s.p.hp; wind(s.e, 'bubble', 0.05); s.p.dashLeft = 9; s.game.step(60); return s.p.hp === was && bubbles(s.game).length ? '' : 'the dash did not help';
+});
+const sent = (s, secs) => { const at = []; let n = 0; for (let i = 0; i < secs * 60; i++) { s.t.ev('foeShots.length = 0'); s.game.step(1); n = bubbles(s.game).length; if (n) at.push([i / 60, n]); } return at; };
+const pairOf2 = (a, b) => { a.mate = b; b.mate = a; a.speed = b.speed = 0; };
+test('Lumibell pair takes turns with its bubbles, and one alone sends half as many', () => {
+  const two = duel(200, 0, 'lumibell', [[200, 60, 'lumibell']]); pairOf2(...two.all); const both = sent(two, 24);
+  const gaps = both.slice(1).map(([at], i) => at - both[i][0]); if (Math.min(...gaps) < 1.5) return `two bubbles ${Math.min(...gaps)} s apart`;
+  const one = duel(200, 0, 'lumibell', [[200, 60, 'lumibell']]); pairOf2(...one.all); one.all[1].hp = 0; const alone = sent(one, 24);
+  return both.length >= 11 && Math.abs(both.length / alone.length - 2) < 0.35 ? '' : `together ${both.length}, alone ${alone.length}`;
+});
+test('Stormbell sends two bubbles at a time', () => {
+  const s = duel(200, 0, 'stormbell'); s.e.speed = 0; const n = sent(s, 9).map(x => x[1]); return n.length >= 2 && n.every(x => x === 2) ? '' : `sent ${n}`;
+});
+test('Lumibells arrive as a pair, side by side, that knows each other', () => {
+  const { t } = duel(300, 0, 'emberkit'), n = t.enemies().length; t.ev("spawnPair('lumibell')"); const [a, b] = t.enemies().slice(n);
+  if (t.enemies().length !== n + 2 || a.mate !== b || b.mate !== a) return 'not a pair';
+  return Math.hypot(a.x - b.x, a.y - b.y) < 60 ? '' : `${Math.hypot(a.x - b.x, a.y - b.y)} px apart`;
+});
+test('Reefling volley: two shots 0.3 s apart along one line, Reefbrute three and three', () => {
+  for (const [id, each] of [['reefling', 1], ['reefbrute', 3]]) {
+    const s = duel(150, 0, id); s.e.speed = 0; const at = []; let moved = false;
+    for (let i = 0; i < 120 && at.length < 2; i++) { s.t.ev('foeShots.length = 0'); s.game.step(1); const f = s.game.peek().foeShots; if (f.length) { at.push([i, f.length, Math.atan2(f[0].vy, f[0].vx), Math.hypot(f[0].vx, f[0].vy)]); if (!moved) { s.p.y += 100; moved = true; } } }
+    if (at.length < 2 || at.some(a => a[1] !== each)) return `${id} shot ${JSON.stringify(at)}`;
+    if (Math.abs(at[1][0] - at[0][0] - 18) > 1 || Math.abs(at[0][2] - at[1][2]) > 1e-6 || Math.abs(at[0][3] - 130) > 1) return `${id}: ${JSON.stringify(at)}`;
+    const x = s.e.x; s.game.step(20); if (Math.abs(x - s.e.x) > 1) return `${id} moved while shooting`;
+  }
+  return '';
+});
+test('Reefling volley: it keeps its distance, about 140 px', () => {
+  for (const start of [60, 380]) { const { game, p, e } = duel(start, 0, 'reefling'); e.attack = 'volley'; for (let i = 0; i < 900; i++) { e.lungeCd = 9; game.step(1); } const d = away(p, e); if (d < 95 || d > 145) return `from ${start} it ended ${d} px away`; }
+  return '';
+});
+test('Reefling volley hurts half as much at the Sea, and it swims 2.2 times as fast as it walks', () => {
+  const b = beach(), m = b.monster('reefling', 120), swims = id => { const e = b.monster(id, 390, 0); e.speed = 60; const x = e.x, y = e.y; b.game.step(1); const v = Math.hypot(e.x - x, e.y - y) * 60; e.hp = 0; b.game.step(1); return v; };
+  wind(m, 'volley', 0.01); b.game.step(1); const shot = b.game.peek().foeShots[0]; if (!shot || Math.abs(shot.dmg - m.dmg * 0.25) > 0.01) return `a shot of ${shot?.dmg} from ${m.dmg}`;
+  const fast = swims('reefling'), other = swims('drizzlet'); return Math.abs(fast - 132) < 1 && Math.abs(other - 90) < 1 ? '' : `swims ${fast}, a Drizzlet ${other}`;
+});
+const lamp = (dx, dy = 0, more) => { const s = duel(dx, dy, 'gloamlure'); s.e.mini = true; s.e.r *= 2.5; s.e.speed = 0; return s; };
+test("Gloamlure beam: starts from 280 px, a 1.0 s warning, then turns 70 degrees in 1.6 s and rests 1.5 s", () => {
+  const far = lamp(300); far.game.step(90); if (far.e.mode !== 'chase') return 'it started from 300 px';
+  const { game, t, e } = lamp(270); game.step(1); if (e.attack !== 'beam' || e.mode !== 'windup') return `it is in ${e.mode} ${e.attack}`;
+  const ang = () => t.ev('beamAngle(enemies[0])'), a = until(game, () => e.mode === 'lunge'), from = ang(), b = until(game, () => { if (e.mode === 'lunge') globalThis.last = ang(); return e.mode === 'rest'; }), c = until(game, () => e.mode === 'chase');
+  const turned = Math.abs(turnTo(globalThis.last, from)) * 180 / Math.PI;
+  return Math.abs(a - 60) <= 2 && Math.abs(b - 96) <= 2 && Math.abs(c - 90) <= 2 && Math.abs(turned - 70) < 2 ? '' : `warned ${a}, shone ${b}, rested ${c} frames, turned ${turned}`;
+});
+test('Gloamlure beam hits once in a sweep, also when it is slowed or you walk along with it', () => {
+  for (const mode of ['still', 'slowed', 'along']) { const { game, t, p, e } = lamp(200); if (mode === 'slowed') { e.slowBy = 0.4; e.slowUntil = 1e9; } let hits = 0, last = p.hp;
+    until(game, () => { if (mode === 'along' && e.mode === 'lunge') { const a = t.ev('beamAngle(enemies[0])'); p.x = e.x + Math.cos(a) * 200; p.y = e.y + Math.sin(a) * 200; } if (p.hp < last) { hits++; if (Math.abs(last - p.hp - e.dmg) > 0.5) hits += 100; } last = p.hp; return e.mode === 'rest'; }, 900);
+    if (hits !== 1) return `${mode}: ${hits} hits`; }
+  return '';
+});
+test('Gloamlure beam reaches 300 px, not behind it and not through a rock', () => {
+  const at = (deg, d) => { const { game, p, e } = lamp(200); until(game, () => e.mode === 'windup' && e.modeLeft < 0.3); const a = e.lungeAng + deg * Math.PI / 180; p.x = e.x + Math.cos(a) * d; p.y = e.y + Math.sin(a) * d; const hp = p.hp; until(game, () => e.mode === 'rest'); return p.hp < hp; };
+  const got = [at(0, 295), at(0, 325), at(180, 100), at(33, 250), at(-33, 250), at(50, 250), at(-50, 250)].join(); if (got !== 'true,false,false,true,true,false,false') return `hit ${got}`;
+  const s = spire('gloamlure'), hp = s.p.hp; wind(s.e, 'beam', 1); until(s.game, () => s.e.mode === 'rest'); return s.p.hp === hp ? '' : 'it shone through a rock';
+});
+test('Gloamlure beam never hits outside its warning, also behind the corner of a rock', () => {
+  const { t, p, dice, next } = seats(32.5); let paths = [], fills = []; const ctx = t.ev('ctx'), old = {}; for (const k of ['beginPath', 'moveTo', 'lineTo', 'fill']) old[k] = ctx[k];
+  ctx.beginPath = () => { paths = []; }; ctx.moveTo = (x, y) => { paths.push([[x, y]]); }; ctx.lineTo = (x, y) => { if (!paths.length) paths.push([]); paths[paths.length - 1].push([x, y]); }; ctx.fill = () => { fills.push(paths); };
+  const inside = (x, y, P) => P.reduce((w, a, i) => { const b = P[(i + 1) % P.length], side = (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]); return a[1] <= y ? w + (b[1] > y && side > 0 ? 1 : 0) : w - (b[1] <= y && side < 0 ? 1 : 0); }, 0) !== 0;
+  const gap = (x, y, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], k = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - a[0] - k * dx, y - a[1] - k * dy); };
+  for (let i = 0; i < 150; i++) {
+    const { x, y, ang } = next(); t.ev('enemies.length = 0'); const e = t.spawnEnemy('gloamlure'); Object.assign(e, { x, y, r: 32.5, mini: true }); wind(e, 'beam', 0.2); e.lungeAng = ang; e.side = i % 2 ? 1 : -1; fills = []; t.ev('warnBeam')(e); const shown = fills[0]; e.mode = 'lunge';
+    for (let n = 0; n < 120; n++) {
+      const q = ang + (dice() - 0.5) * 1.7, d = 40 + dice() * 290, X = x + Math.cos(q) * d, Y = y + Math.sin(q) * d; if (t.ev(`touchesSolid(arena, ${X}, ${Y}, ${p.r})`) || shown.some(P => inside(X, Y, P))) continue;
+      const out = Math.min(...shown.map(P => Math.min(...P.map((a, j) => gap(X, Y, a, P[(j + 1) % P.length]))))) - p.r; if (out <= 5) continue;
+      p.x = X; p.y = Y; for (let left = 1.6; left > 0; left -= 1 / 60) { e.modeLeft = left; if (t.ev('beamHits')(e)) return `a hit ${out.toFixed(0)} px outside the warning, ${d.toFixed(0)} px from it`; }
+    }
+  }
+  Object.assign(ctx, old); return '';
+});
+test('the four sea attacks stop when a gate opens, and wait while a card is open', () => {
+  for (const [id, kind] of [['skimpup', 'slide'], ['lumibell', 'bubble'], ['reefling', 'volley'], ['gloamlure', 'beam']]) {
+    const b = beach(), m = b.monster(id, 150); m.speed = 60; wind(m, kind, 0.3); b.game.step(2); b.t.ev('exit = { gate: arena.gates[0], left: 9 }'); let armed = false;
+    try { b.game.step(2); armed = m.mode === 'windup' && m.attack === kind; } catch (e) { return `${id} at an open gate: ${e.message}`; } if (armed) return `${id} still warns at an open gate`;
+    const s = duel(150, 0, id); wind(s.e, kind, 0.3); s.game.step(2); const left = s.e.modeLeft; s.t.ev("state = 'LEVEL_UP'"); s.game.step(60); if (s.e.modeLeft !== left) return `${id} went on during a card`;
+  }
+  return '';
+});
+test('a test file that cannot share out its tests says so, instead of passing with nothing run', () => {
+  for (const file of ['combat_tests.js', 'arena_tests.js']) { const env = { ...process.env, PART: '0' }; delete env.CLAIMS; if (require('child_process').spawnSync(process.execPath, [path.join(__dirname, file)], { env, stdio: 'ignore' }).status === 0) return `${file} ran nothing and passed`; }
+  return '';
 });
 process.exit(results.every(Boolean) ? 0 : 1);

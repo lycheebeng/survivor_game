@@ -2,6 +2,20 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-23: The Sea has its own monsters (part 2 of 3)
+
+- **What** (`index.html`): four new monsters with their own attacks (`SPECIES` `:98`, `ATTACKS` `:997`). Which ones come in each stage: `SEA_MONSTERS` `:1226`.
+  - **Skimpup** slides in a straight line. If it misses it is dizzy, longer if it hits a rock (`:1125`). Its evolved form slides twice.
+  - **Lumibell** comes in pairs and blows slow bubbles that follow you (`:1076`, `:1232`).
+  - **Reefling** fires shots in a row and is fast in water.
+  - **Gloamlure** is the mini-boss: its lantern turns a beam of light over the ground (`:1156`, drawn at `:2263` and `:2275`).
+  - The bot knows the new dangers (`tools/sim.js:122`). Art: `tools/make_monsters.js`, page `sprites/sea_monsters_review.html`.
+- **Why:** the Sea needs its own fights, with attacks you can learn to read. All are our own designs.
+- **Checked:** 129 combat and 74 arena tests, 5 full games, pictures of every warning. A separate review found 3 real bugs, all fixed with a test first: light that hit behind a rock corner outside its warning, slides that went past their lane, and one slide that hit twice.
+- **Balance:** the bot wins 3 of 20 Sea games (5 of 20 before these monsters). Most losses are in stage 2. Tuning waits until the boss is in.
+- **Not known:** how hard it feels to a person, and speed on a slow PC.
+- **Skills:** create-game-assets (the art), writing-plans, executing-plans, test-driven-development, verify.
+
 ## 2026-12-23: The Sea is a beach that floods, with sharks (part 1 of 3)
 - **What** (`index.html`): the Sea is now a closed arena like the Volcano: a wrecked ship, plank roads, 4 gates (`maps/sea.js`).
   - **Tide:** the water rises with every stage (`TIDE` `:333`). In water you walk at 60%.

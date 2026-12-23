@@ -3,11 +3,14 @@
 // All tests: 4 processes side by side, each doing every 4th test. Only some: node tools/arena_tests.js wading
 const only = process.argv[2] || '', PARTS = 4;
 if (!only && !process.env.PART) {
+  const CLAIMS = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'tests-')); // a test is taken by whoever makes its folder in here first, so no part sits idle
   const part = i => new Promise(done => {
-    let out = ''; const p = require('child_process').spawn(process.execPath, [__filename], { env: { ...process.env, PART: String(i) }, stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = ''; const p = require('child_process').spawn(process.execPath, [__filename], { env: { ...process.env, PART: String(i), CLAIMS }, stdio: ['ignore', 'pipe', 'inherit'] });
     p.stdout.on('data', d => { out += d; }); p.on('close', code => done({ out, code }));
   });
-  Promise.all(Array.from({ length: PARTS }, (_, i) => part(i))).then(all => { for (const a of all) process.stdout.write(a.out); process.exit(all.every(a => a.code === 0 && a.out) ? 0 : 1); });
+  Promise.all(Array.from({ length: PARTS }, (_, i) => part(i))).then(all => { for (const a of all) process.stdout.write(a.out); const taken = require('fs').readdirSync(CLAIMS).length, told = all.reduce((n, a) => n + (a.out.match(/^(PASS|FAIL) /gm) || []).length, 0); require('fs').rmSync(CLAIMS, { recursive: true });
+    if (told !== taken) console.log(`FAIL ${taken} tests were started but only ${told} gave a result`);
+    process.exit(told === taken && all.every(a => a.code === 0) ? 0 : 1); });
   return;
 }
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -15,7 +18,7 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const mapFiles = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => fs.readFileSync(path.join(root, m[1]), 'utf8'));
-const peek = '\n;globalThis.__t = { UPGRADES, WARES, COINS, pickSpawnSpecies, lavaLean, enterRoom, xpNeeded, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, inLava, cameraFor, zoomFor, arena: () => arena, arenas: () => ARENAS };';
+const peek = '\n;globalThis.__t = { ev: code => eval(code), UPGRADES, WARES, COINS, pickSpawnSpecies, lavaLean, enterRoom, xpNeeded, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, inLava, cameraFor, zoomFor, arena: () => arena, arenas: () => ARENAS };';
 
 function load({ W = 800, H = 600, maps = true } = {}) {
   const noop = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
@@ -35,10 +38,11 @@ function load({ W = 800, H = 600, maps = true } = {}) {
   return { game: ctx.game, t: ctx.__t, failedChecks: failed };
 }
 
+const claim = n => { try { fs.mkdirSync(path.join(process.env.CLAIMS, String(n))); return true; } catch (err) { if (err.code === 'EEXIST') return false; throw err; } };
 const results = [];
 let count = 0;
 function test(name, fn) {
-  if (only ? !name.includes(only) : count++ % PARTS !== Number(process.env.PART)) return;
+  if (only ? !name.includes(only) : !claim(count++)) return;
   try { const msg = fn(); results.push([!msg, name, msg || ''])} catch (e) { results.push([false, name, 'crashed: ' + e.message]); }
 }
 
@@ -546,9 +550,35 @@ test('the ship, rocks and palms block your way', () => {
 });
 test('the Sea sends some evolved monsters, more in each stage; the Volcano still none', () => {
   const share = (map, n) => { const { game, t } = load(); game.seed(1); game.start('emberkit', map); if (n > 1) game.skipToWave(n);
-    let k = 0; for (let i = 0; i < 1000; i++) if (!game.BASE_FORMS.includes(t.pickSpawnSpecies())) k++; return k / 1000; };
+    let k = 0; for (let i = 0; i < 1000; i++) if (!game.SPECIES[t.pickSpawnSpecies()].evolvesTo) k++; return k / 1000; };
   const got = [1, 2, 3, 4].map(n => share('sea', n)), want = [0.1, 0.2, 0.3, 0.3];
   return got.every((x, i) => Math.abs(x - want[i]) < 0.04) && share('volcano', 3) === 0 ? '' : `shares ${got}`;
+});
+const seaStage = n => { const l = load(); l.game.seed(1); l.game.start('emberkit', 'sea'); if (n > 1) l.game.skipToWave(n); return l; };
+test('each stage of the Sea adds its own monsters, about 6 in 10; nobody else meets them', () => {
+  const own = ['drizzlet', 'skimpup', 'lumibell', 'reefling'], grown = { torrentail: 'drizzlet', breakrunner: 'skimpup', stormbell: 'lumibell', reefbrute: 'reefling' };
+  const want = [, ['drizzlet', 'skimpup'], ['drizzlet', 'skimpup', 'lumibell'], own, ['drizzlet', 'skimpup']];
+  for (const n of [1, 2, 3, 4]) {
+    const { t } = seaStage(n), count = {}; for (let i = 0; i < 2000; i++) { const id = t.pickSpawnSpecies(), base = grown[id] || id; count[base] = (count[base] || 0) + 1; }
+    if (own.some(id => !!count[id] !== want[n].includes(id)) || count.gloamlure) return `stage ${n}: ${JSON.stringify(count)}`;
+    const share = own.reduce((sum, id) => sum + (count[id] || 0), 0) / 2000; if (Math.abs(share - 0.7) > 0.04) return `stage ${n}: ${share} of the Sea`; // 0.6, and a quarter of the rest is water too
+  }
+  for (const map of ['volcano', 'cloud']) { const { game, t } = load(); game.seed(1); game.start('emberkit', map); for (let i = 0; i < 1000; i++) { const id = t.pickSpawnSpecies(); if (game.SPECIES[id].style) return `${id} on ${map}`; } }
+  const { game } = load(); return game.BASE_FORMS.join() === 'emberkit,drizzlet,gustling,sproutle' ? '' : `starters: ${game.BASE_FORMS}`;
+});
+test('a Lumibell in play always has a partner, and the pair costs two turns', () => {
+  const { game, t } = seaStage(3); let pairs = 0;
+  for (let i = 0; i < 60 * 50 && pairs < 3; i++) {
+    game.peek().player.hp = 1e6; const before = t.enemies().length, had = new Set(t.enemies()); game.step(1); const fresh = t.enemies().filter(e => !had.has(e) && !e.mini); if (!fresh.length) continue;
+    const bells = fresh.filter(e => game.SPECIES[e.id].style === 'bubble'); if (!bells.length) { if (fresh.length !== 1) return `${fresh.length} at once`; continue; }
+    if (bells.length !== 2 || bells[0].mate !== bells[1]) return `${bells.length} Lumibells came`;
+    pairs++; const wait = t.ev('spawnTimer'), one = t.ev('spawnEvery()'); if (Math.abs(wait - one * 2) > 0.02) return `next one after ${wait}, usually ${one}`;
+  }
+  return pairs ? '' : 'none came';
+});
+test('the mini-boss of the Sea is a Gloamlure, in every stage', () => {
+  for (const n of [1, 2, 3]) { const { t } = seaStage(n); t.ev('spawnMini()'); const e = t.enemies().find(x => x.mini); if (e?.id !== 'gloamlure') return `stage ${n}: ${e?.id}`; if (Math.abs(e.r - 32.5) > 0.1) return `its radius is ${e.r}`; }
+  return '';
 });
 test('without maps/sea.js, or without the corridor, the Sea is the old endless map', () => {
   if (!load().t.arenas().sea) return 'no Sea arena to begin with';
