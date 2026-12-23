@@ -20,22 +20,22 @@ const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const mapFiles = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => fs.readFileSync(path.join(root, m[1]), 'utf8'));
 const peek = '\n;globalThis.__t = { ev: code => eval(code), UPGRADES, WARES, COINS, pickSpawnSpecies, lavaLean, enterRoom, xpNeeded, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, inLava, cameraFor, zoomFor, arena: () => arena, arenas: () => ARENAS };';
 
-function load({ W = 800, H = 600, maps = true } = {}) {
+function load({ W = 800, H = 600, maps = true, saved = null } = {}) { // saved: what the browser remembers, as { key: text }
   const noop = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
   const el = () => ({ classList: { toggle() {} }, innerHTML: '', textContent: '', appendChild() {}, focus() {},
                       firstChild: { focus() {} }, querySelector: () => ({ focus() {} }), getContext: () => noop });
-  let failed = 0; const handlers = {};
+  let failed = 0; const handlers = {}, page = {}, store = { ...saved }; // page: the elements by id, so a test can read what they say
   const ctx = {
-    document: { getElementById: el, createElement: el, querySelectorAll: () => [] }, addEventListener: (type, fn) => { handlers[type] = fn; },
-    innerWidth: W, innerHeight: H, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    document: { getElementById: id => page[id] ||= el(), createElement: el, querySelectorAll: () => [] }, addEventListener: (type, fn) => { handlers[type] = fn; },
+    innerWidth: W, innerHeight: H, localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } },
     performance: { now: () => 0 }, requestAnimationFrame: () => {}, Image: class {},
     console: { ...console, log() {}, assert: ok => { if (!ok) failed++; } }, Math, JSON, Set, Object, Array, String, Number, Infinity,
   };
   ctx.window = ctx; vm.createContext(ctx);
   if (maps) for (const m of maps === true ? mapFiles : mapFiles.filter(maps)) vm.runInContext(m, ctx);
   vm.runInContext(script + peek, ctx);
-  ctx.game.press = (key, down) => handlers[down ? 'keydown' : 'keyup']({ key, repeat: false });
-  return { game: ctx.game, t: ctx.__t, failedChecks: failed };
+  ctx.game.press = (key, down, repeat = false) => { let kept = false; handlers[down ? 'keydown' : 'keyup']({ key, repeat, preventDefault() { kept = true; } }); return kept; }; // true = the browser itself does nothing more with this key
+  return { game: ctx.game, t: ctx.__t, failedChecks: failed, page, store };
 }
 
 const claim = n => { try { fs.mkdirSync(path.join(process.env.CLAIMS, String(n))); return true; } catch (err) { if (err.code === 'EEXIST') return false; throw err; } };
@@ -272,12 +272,191 @@ test('monsters are tougher in stage 3, as your attacks have grown a lot by then'
   const hp = n => { game.skipToWave(n); return t.spawnEnemy('emberkit').maxHp / (1 + game.peek().time / 90) / game.SPECIES.emberkit.hp; };
   const got = [2, 3, 4].map(n => +hp(n).toFixed(2)); return got.join() === '0.14,0.2,0.6' ? '' : 'HP times ' + got;
 });
-test('after stage 3 comes the boss, with no timer; beating it wins', () => {
+test('after stage 3 comes the boss, with no timer', () => {
   const { game } = stage(3); run(game, 121); walkOut(game);
   walkBackstage(game); quiet(game); let s = game.peek();
   if (!s.boss || s.wave !== 4) return `stage ${s.wave}, boss ${!!s.boss}`;
   quiet(game); run(game, 130); s = game.peek(); if (s.exit || s.state !== 'PLAYING') return 'the boss stage timed out';
-  s.boss.hp = 0; game.step(1); return game.peek().state === 'VICTORY' ? '' : game.peek().state;
+  return '';
+});
+
+// ---- One run: after the Volcano's boss it goes quiet, a gate opens and the run goes on to the Sea ----
+// The boss stage with a few other monsters, and then the boss drops dead
+function beaten(map = 'volcano', before = () => {}, options) {
+  const env = load(options), { game, t } = env; game.seed(1); game.start('emberkit', map); game.skipToWave(4); quiet(game); run(game, 8);
+  for (let i = 0; i < 4; i++) t.spawnEnemy('emberkit');
+  before(env); game.peek().boss.hp = 0; game.step(1); return env;
+}
+const lavaSpot = t => { const A = t.arena(); for (let y = 16; y < A.h; y += 32) for (let x = 16; x < A.w; x += 32) if (t.ev(`inLava(${x}, ${y})`) && !t.solidAt(A, x, y)) return { x, y }; };
+test('quiet: after the boss of the Volcano the other monsters fall, then the nearest gate opens', () => {
+  const { game, t } = beaten(), s = game.peek(), xp = s.player.xp, coins = t.coins();
+  if (s.state !== 'PLAYING' || !t.ev('!!calm') || s.boss) return `state ${s.state}, boss ${!!s.boss}`;
+  if (!s.enemies.length) return 'the others vanished at once';
+  if (t.ev('foeShots.length + hazards.length + zones.length + timers.length')) return 'an attack was left over';
+  run(game, 1.1); if (game.peek().enemies.length) return game.peek().enemies.length + ' still stand after 1.1 s';
+  if (s.player.xp !== xp || t.coins() !== coins || t.ev('pickups.length')) return 'they paid something';
+  run(game, 2.3); if (game.peek().exit) return 'the gate opened too early';
+  run(game, 0.3); const { exit, player } = game.peek(); if (!exit) return 'no gate after 3.7 s';
+  const d = g => Math.hypot(g.x - player.x, g.y - player.y);
+  if (t.arena().gates.some(g => d(g) < d(exit))) return 'not the nearest gate';
+  if (t.ev('banner')) return 'a banner';
+  run(game, 130); return game.peek().state === 'PLAYING' && !game.peek().enemies.length ? '' : 'something came, or time ran out';
+});
+test('quiet: a monster that was just hit does not stay white', () => {
+  const { game } = beaten(), e = game.peek().enemies.at(-1); if (!e) return 'no monster left to look at';
+  e.flash = 0.1; game.step(12); return e.flash <= 0 ? '' : `still white: ${e.flash}`;
+});
+test('Enter on the end screen opens the title, and the same key press starts no run', () => { // the browser would click the first starter with it
+  const { game } = load(); game.seed(1); game.start('sproutle'); const p = game.peek().player; p.invuln = 0; p.hp = 0; game.step(1);
+  if (game.peek().state !== 'GAME_OVER') return `setup: ${game.peek().state}`;
+  if (!game.press('Enter', true)) return 'the browser may still use this Enter';
+  if (game.peek().state !== 'TITLE') return `state ${game.peek().state}`;
+  return game.press('Enter', true, true) ? '' : 'holding Enter starts a run';
+});
+test('quiet: nothing hurts you, lava included', () => {
+  const { game, t } = beaten(), { player } = game.peek(), hp = player.hp; Object.assign(player, lavaSpot(t));
+  t.ev('hurtPlayer(50)'); run(game, 3); if (game.peek().state !== 'PLAYING') return game.peek().state;
+  return player.hp === hp ? '' : `lost ${hp - player.hp}`;
+});
+test('quiet: you live if you and the boss die in the same moment', () => {
+  const { game } = beaten('volcano', ({ game }) => { game.peek().player.hp = 0; }), s = game.peek();
+  return s.state === 'PLAYING' && s.player.hp >= 1 ? '' : `${s.state} with ${s.player.hp} HP`;
+});
+test('quiet: a level-up card in the same moment as the boss falls closes and the game goes on', () => {
+  const { game } = beaten('volcano', ({ game }) => { const p = game.peek().player; p.level = 3; p.xp = 25; });
+  if (game.peek().state !== 'LEVEL_UP') return 'no card: ' + game.peek().state;
+  tap(game, 1); run(game, 3.7); return game.peek().state === 'PLAYING' && game.peek().exit ? '' : game.peek().state;
+});
+test('quiet: the card after the boss pays 40 coins and heals you fully', () => {
+  const { game, t, page } = beaten(); run(game, 3.7); const p = game.peek().player; p.maxHp = 200; p.hp = 10; const coins = t.coins(); walkOut(game);
+  if (game.peek().state !== 'LEVEL_UP') return 'no card';
+  if (!page.pickTitle.textContent.startsWith('The Volcano is quiet')) return page.pickTitle.textContent;
+  if (!/Cindermane beaten<\/span><span>\+40/.test(page.pickInfo.innerHTML) || /Stage|Quick|Mini/.test(page.pickInfo.innerHTML)) return page.pickInfo.innerHTML;
+  return t.coins() === coins + 40 && p.hp === 200 ? '' : `coins +${t.coins() - coins}, HP ${p.hp}`;
+});
+test('quiet: after Tidemaw, the last boss, it stays quiet for a moment and then you win', () => {
+  const { game } = beaten('sea'); run(game, 3.3); if (game.peek().state !== 'PLAYING') return 'too early: ' + game.peek().state;
+  run(game, 0.4); return game.peek().state === 'VICTORY' ? '' : game.peek().state;
+});
+test('quiet: without the Sea or the corridor, the run ends at the Volcano', () => {
+  const { game } = beaten('volcano', () => {}, { maps: m => !m.includes('ARENAS.sea') }); run(game, 3.7);
+  return game.peek().state === 'VICTORY' ? '' : game.peek().state;
+});
+// Beats the Volcano's boss and walks on, through the cliff and the corridor, to just before or just after the door
+function onward(before = () => {}, options) {
+  const env = beaten('volcano', () => {}, options), { game, t } = env; run(game, 3.7); before(env); walkOut(game); tap(game, 1); return env;
+}
+const mapNow = t => t.ev('map');
+function toSea(env) { // holds right; takes choice 1 in popups and buys nothing
+  const { game, t } = env;
+  for (let i = 0; i < 60 * 60 && mapNow(t) === 'volcano'; i++) {
+    const s = game.peek(); if (s.state === 'LEVEL_UP') tap(game, lastIfShop(s.choices)); else { game.press('ArrowRight', true); game.step(1); }
+  }
+  game.press('ArrowRight', false); return env;
+}
+test('onward: the corridor after the Volcano leads to stage 1 of the Sea, with the clock back at 0', () => {
+  let left = 0; const { game, t } = toSea(onward(({ game }) => { left = game.peek().time; })), s = game.peek();
+  const got = t.ev('[map, wave, arena === ARENAS.sea, boss, calm, room, exit, lastExit, tide === TIDE[1], state].join()');
+  if (got !== 'sea,1,true,,,,,,true,PLAYING') return got;
+  if (s.time > 0.05) return 'the clock says ' + s.time;
+  const played = t.ev('runTime'); return played >= left && played < left + 2 && Math.abs(t.ev('totalTime()') - played - s.time) < 1e-9 ? '' : `played ${played}, was ${left}`;
+});
+test('onward: everything you have comes along, and a new run starts fresh at the Volcano', () => {
+  const env = onward(({ game, t }) => { t.ev("team.push(makeMember('drizzlet', 'whirlpool')); stats.power = 2; stats.multishot = 3; player.speed = 200; orbs.water = 2; bought.Attack = 1; player.revive = 'ready'; coins = 77; player.maxHp = 140; player.xp = 3; player.level = 18;"); });
+  const { game, t } = env, look = () => t.ev("JSON.stringify([stats, orbs, bought, player.revive, player.maxHp, player.speed, player.level, player.xp, team.slice(0, 1).map(m => m.skill)])");
+  const before = look(), money = t.coins(); toSea(env);
+  if (look() !== before || t.coins() !== money) return `${before} became ${look()}, coins ${money} to ${t.coins()}`;
+  game.start('emberkit', 'volcano'); return t.ev('[runTime, map, player.level, coins, team.length, stats.power, player.revive || 0].join()') === '0,volcano,1,0,1,1,0' ? '' : 'the new run is not fresh';
+});
+const KEPT = 'creatureSurvivors.run', kept = o => ({ saved: { [KEPT]: typeof o === 'string' ? o : JSON.stringify(o) } }), titleLine = env => env.page.record.textContent;
+test('record: the title shows how far you got', () => {
+  const say = o => titleLine(load(kept(o)));
+  const all = [say({ furthest: { map: 'sea', wave: 2 }, wins: 0, bestTime: null }), say({ furthest: { map: 'volcano', wave: 4 }, wins: 0, bestTime: null }), say({ furthest: { map: 'sea', wave: 4 }, wins: 2, bestTime: 845 }), titleLine(load())];
+  return all.join('|') === 'Furthest: Sea, stage 2|Furthest: Volcano, the boss|Furthest: Sea, the boss. Wins: 2, best time 14:05|' ? '' : all.join('|');
+});
+test('record: it is written when you get further, and never goes back', () => {
+  const env = load(), { game, t, store } = env, now = () => JSON.parse(store[KEPT] || '{}').furthest; game.seed(1); game.start('emberkit', 'volcano');
+  if (JSON.stringify(now()) !== '{"map":"volcano","wave":1}') return 'at the start: ' + store[KEPT];
+  t.ev('startWave(3)'); t.ev("map = 'sea'; arena = ARENAS.sea; startWave(2)"); if (JSON.stringify(now()) !== '{"map":"sea","wave":2}') return 'later: ' + store[KEPT];
+  game.start('emberkit', 'volcano'); if (now().map !== 'sea') return 'a new run wiped it';
+  t.ev("map = 'sea'; arena = ARENAS.sea; startWave(4); runTime = 400; time = 300; endRun(true)"); const r = JSON.parse(store[KEPT]); if (r.wins !== 1 || r.bestTime !== 700) return store[KEPT];
+  env.page.again.onclick(); return titleLine(env) === 'Furthest: Sea, the boss. Wins: 1, best time 11:40' ? '' : titleLine(env);
+});
+test('record: damaged saved text is ignored', () => {
+  for (const bad of ['{', 'null', '7', '[]', '{"furthest":{"map":"moon","wave":99}}', '{"furthest":{"map":"sea","wave":"<b>"},"wins":"x","bestTime":{}}', '{"furthest":{"map":"sea","wave":-1},"wins":-3}', '{"wins":1}']) {
+    const env = load(kept(bad)), { game, page, failedChecks } = env; if (failedChecks || game.peek().state !== 'TITLE') return `${bad}: no title`;
+    if (bad !== '{"wins":1}' && titleLine(env)) return `${bad}: "${titleLine(env)}"`; if (/null|NaN|undefined/.test(titleLine(env))) return titleLine(env);
+    game.start('emberkit', 'volcano'); game.step(10); if (!page) return 'no page';
+  }
+  return '';
+});
+test('record: only a run from the Volcano counts', () => {
+  const { game, t, store } = load(); game.seed(1); game.start('emberkit', 'sea'); t.ev("calm = { t: 9, boss: 'x' }; endRun(true)"); if (store[KEPT]) return 'a start at the Sea counts';
+  game.start('emberkit', 'volcano'); const first = store[KEPT]; game.skipToWave(3); t.ev("calm = { t: 9, boss: 'x' }; endRun(true)"); if (store[KEPT] !== first) return 'skipToWave counts';
+  game.arrive('emberkit'); toSea({ game, t }); return mapNow(t) !== 'sea' ? 'did not reach the Sea' : store[KEPT] === first ? '' : 'arrive counts';
+});
+test('record: choosing a starter starts at the Volcano, for every element', () => {
+  const { game, t } = load(); for (const id of game.BASE_FORMS) { game.start(id); if (mapNow(t) !== 'volcano') return `${id} starts at ${mapNow(t)}`; }
+  t.ev("globalThis.made = []; { const old = document.createElement; document.createElement = () => { const b = old(); made.push(b); return b; }; } showTitle();");
+  if (t.ev('made.length') !== 4) return t.ev('made.length') + ' buttons'; t.ev('made[1].onclick()'); return t.ev('state + map + starter') === 'PLAYINGvolcano' + game.BASE_FORMS[1] ? '' : t.ev('state + map + starter');
+});
+test('skipToWave stops at the boss, on a map with 3 stages too', () => {
+  const { game } = load(); game.seed(1); game.start('emberkit'); game.skipToWave(5); game.step(60); const s = game.peek(); return s.wave === 4 && s.boss ? '' : `stage ${s.wave}, boss: ${!!s.boss}`;
+});
+test('record: game.arrive puts you in the corridor before the Sea', () => {
+  for (const id of ['emberkit', 'sproutle']) {
+    const { game, t } = load(); game.seed(1); game.arrive(id); const s = game.peek();
+    if (t.ev('!!room && arena === ARENAS.backstage && state') !== 'PLAYING' || s.player.level !== t.ev('ARRIVE.level') || s.team.length !== 3 || s.player.hp !== s.player.maxHp || s.coins !== t.ev('ARRIVE.coins')) return `${id}: ${s.state}, level ${s.player.level}, ${s.team.length} orbs, ${s.player.hp} hp, ${s.coins} coins`;
+    if (new Set(s.team.map(m => m.skill)).size !== 3) return 'the same skill twice'; toSea({ game, t }); if (mapNow(t) !== 'sea') return 'the door does not lead to the Sea';
+  }
+  return '';
+});
+const onCliff = t => t.ev('!!(room && room.view)');
+test('cliff: the boss card leads to the cliff, the cliff to the corridor, with nothing in between', () => {
+  const { game, t } = onward(); if (!onCliff(t)) return 'no cliff after the card: ' + t.ev('room ? "corridor" : state');
+  const { player } = game.peek(), clock = t.ev('room.clock'), hp = player.hp; if (t.ev('arena !== ARENAS.lookout')) return 'not on the lookout map';
+  for (const key of ['ArrowUp', 'ArrowLeft', 'ArrowDown']) { game.press(key, true); game.step(120); game.press(key, false); if (t.ev('tileAt(arena, player.x, player.y)') !== '.') return `${key} leaves the path at ${player.x | 0},${player.y | 0}`; }
+  t.ev('Object.assign(player, arenaStart(arena)); player.dashCd = 0; 0'); game.press('ArrowRight', true); game.step(1);
+  let n = 0; for (; n < 60 * 20 && onCliff(t); n++) { game.step(1); const s = game.peek(); if (s.state === 'LEVEL_UP' || s.enemies.length || player.hp < hp) return `after ${(n / 60).toFixed(1)} s: ${s.state}, ${s.enemies.length} monsters, ${player.hp} hp`; }
+  game.press('ArrowRight', false);
+  if (n < 9 * 60 || n > 14 * 60) return `a walk of ${(n / 60).toFixed(1)} s`;
+  if (t.ev('arena !== ARENAS.backstage || room.picked || !room')) return 'the cliff does not end in the corridor';
+  return Math.abs(t.ev('room.clock') - clock) < 1e-9 ? '' : `the clock went from ${clock} to ${t.ev('room.clock')}`;
+});
+test('cliff: you can dash on it, and skills hurt nothing', () => {
+  const { game, t } = onward(); if (!onCliff(t)) return 'no cliff'; const { player } = game.peek(); t.ev('player.dashCd = 0; for (const m of team) m.skillCd = 0;');
+  game.press('ArrowRight', true); game.step(1); const x = player.x; for (const k of ['q', 'w']) { game.press(k, true); game.press(k, false); } game.step(15); game.press('ArrowRight', false);
+  if (player.x - x < 90) return 'the dash went ' + (player.x - x); game.step(180); return player.hp === player.maxHp && onCliff(t) ? '' : 'something happened';
+});
+test('cliff: only a beaten boss leads there, a stage leads to the corridor as before', () => {
+  const { game, t } = stage(1, 3); quiet(game); t.ev('waveTime = waveLength() - 0.1'); run(game, 3, s => s.exit); walkOut(game); tap(game, 1); return t.ev('!!room && arena === ARENAS.backstage && !room.view') ? '' : 'not in the corridor';
+});
+test('cliff: without maps/lookout.js the card leads straight to the corridor', () => {
+  const { t, failedChecks } = onward(() => {}, { maps: m => !m.includes('ARENAS.lookout') });
+  return failedChecks ? 'a self-check failed' : t.ev('!!room && arena === ARENAS.backstage') ? '' : 'not in the corridor';
+});
+test('cliff: without the corridor file a run ends at the old Volcano boss', () => {
+  const { game, t } = load({ maps: m => !m.includes('ARENAS.backstage') }); game.seed(1); game.start('emberkit', 'volcano'); game.skipToWave(5); quiet(game);
+  t.ev('boss.hp = 0'); game.step(2); return game.peek().state === 'VICTORY' ? '' : game.peek().state;
+});
+test('onward: nothing remembers the old clock', () => {
+  const env = toSea(onward(({ game, t }) => { t.ev("coinAt = time; player.dashCd = 0;"); })), { game, t } = env; quiet(game);
+  if (t.ev('coinAt > time + 0.01')) return 'the coin counter waits for ' + t.ev('coinAt');
+  const { player } = game.peek(), x = player.x; game.press('ArrowRight', true); game.step(1); game.press('q', true); game.press('q', false); game.step(15); game.press('ArrowRight', false);
+  if (player.x - x < 90) return 'no dash: ' + (player.x - x);
+  if (!run(game, 5, s => s.enemies.length)) return 'no monster came';
+  const e = game.peek().enemies[0], from = [e.x, e.y]; run(game, 2); return Math.hypot(e.x - from[0], e.y - from[1]) > 20 ? '' : 'the first monster stands still';
+});
+test('the Sea is tougher by its two numbers, the Volcano is not', () => {
+  const { t, game } = load(), row = m => t.ev(`[MAPS.${m}.tough, MAPS.${m}.bossTough].join()`);
+  if (row('volcano') !== '1,1' || row('cloud') !== '1,1' || row('mountain') !== '1,1') return 'another map is tougher';
+  for (const [what, make, key] of [['monster', "spawnEnemy('drizzlet')", 'tough'], ['mini-boss', 'spawnMini()', 'tough'], ['boss', "spawnEnemy('torrentail', true)", 'bossTough']]) {
+    const hp = n => { game.seed(1); game.start('emberkit', 'sea'); t.ev(`MAPS.sea.${key} = ${n}; enemies.length = 0; ${make}; 0`); return game.peek().enemies.at(-1).maxHp; };
+    const own = t.ev(`MAPS.sea.${key}`); if (!(own > 1)) return `${key} is ${own}`;
+    if (Math.abs(hp(own) / hp(1) - own) > 1e-6) return `${what}: ${hp(own) / hp(1)} times, not ${own}`;
+    t.ev(`MAPS.sea.${key} = ${own}`);
+  }
+  return '';
 });
 test('a new run after an escape starts with the gate closed', () => {
   const { game } = stage(); run(game, 121); game.start('emberkit', 'volcano'); return game.peek().exit ? 'gate still open' : '';
@@ -649,7 +828,7 @@ test('no hidden pools in the Sea arena or its corridor', () => {
   t.enterRoom(); const roomBad = slow(); return roomBad && `corridor: ${roomBad}`;
 });
 test('the title screen explains both arenas and warns about the sharks', () => {
-  const help = html.slice(html.indexOf('<div id="title"'), html.indexOf('id="record"')), missing = ['In the Volcano and the Sea: 3 stages', 'water rises', 'sharks', 'planks'].filter(w => !help.includes(w));
+  const help = html.slice(html.indexOf('<div id="title"'), html.indexOf('id="record"')), missing = ['starts in the Volcano and goes on to the Sea', '3 stages of 2 minutes', 'water rises', 'sharks', 'planks'].filter(w => !help.includes(w));
   return missing.length ? `the help does not say: ${missing.join(', ')}` : '';
 });
 

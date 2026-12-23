@@ -541,7 +541,7 @@ test('fireReach stops at the first wall in every direction, and lava does not st
 });
 test('beating it in the middle of its breath', () => {
   const { game, t, e } = breath(200); until(game, () => e.mode === 'lunge'); game.step(40); if (e.mode !== 'lunge') return e.mode;
-  e.hp = 0; game.step(1); if (game.peek().state !== 'VICTORY') return game.peek().state;
+  e.hp = 0; game.step(1); if (game.peek().state !== 'PLAYING' || t.ev('foeShots.length + hazards.length')) return 'the breath goes on after its death';
   game.start('emberkit', 'volcano'); const g = game.peek(), left = [g.hazards.length, g.foeShots.length, g.enemies.length, t.ev('effects.length')];
   return left.some(Boolean) || g.boss ? `left over: ${left}` : '';
 });
@@ -1330,13 +1330,13 @@ for (const part of [0, 1, 2, 3]) test(`Tidemaw comes round every rock and ship t
   }
   return idle.length ? `${idle.length} of 10: ${idle.slice(0, 3).join('; ')}` : '';
 });
-test('at the Sea normal monsters hit for 50%, a boss and the other maps are as before', () => {
+test('at the Sea normal monsters hit as hard as at the Volcano, a boss and the other maps are as before', () => {
   const hit = (map, boss) => { const { game, t } = load(); game.seed(1); game.start('emberkit', map); t.ev('time = 120'); return t.spawnEnemy('drizzlet', boss).dmg; };
   const all = [hit('sea', false), hit('volcano', false), hit('cloud', false), hit('sea', true), hit('volcano', true)].map(d => +d.toFixed(3)).join();
-  return all === '7,14,10.4,35,35' ? '' : `hits for ${all}`;
+  return all === '14,14,10.4,35,35' ? '' : `hits for ${all}`;
 });
-test('Tidemaw has twice the health of other bosses, and only Tidemaw', () => {
-  for (const [map, id, times] of [['sea', 'torrentail', 2], ['volcano', 'blazefang', 1], ['cloud', 'galeraptor', 1]]) {
+test('Tidemaw has three times the health of other bosses (2 its own, 1.5 for the second map), and only Tidemaw', () => {
+  for (const [map, id, times] of [['sea', 'torrentail', 3], ['volcano', 'blazefang', 1], ['cloud', 'galeraptor', 1]]) {
     const { t } = duel(300, 0, 'emberkit', [], map); if (!t.ev(`!!SPECIES['${id}']`)) return `no ${id}`;
     const e = t.spawnEnemy(id, true), plain = t.ev(`SPECIES['${id}'].hp * (1 + time / 90) * 10`);
     if (Math.abs(e.maxHp / plain - times) > 1e-6 || e.hp !== e.maxHp) return `${map}: ${(e.maxHp / plain).toFixed(2)} times the health`;
@@ -1353,6 +1353,22 @@ test('Tidemaw starts no other skill while its wave is still closing, and does ri
     const { game, e } = cast('tide', 200); game.seed(seed); until(game, () => onGround(game, 'tide').length);
     const n = until(game, () => e.mode === 'windup' || !onGround(game, 'tide').length, 300); if (e.mode === 'windup') return `seed ${seed}: ${e.attack} ${(n / 60).toFixed(2)}s after the wave began`;
     if (until(game, () => e.mode === 'windup', 90) >= 90) return `seed ${seed}: no skill in the 1.5s after the wave`;
+  }
+  return '';
+});
+test('the cliff after a boss can be drawn on small and wide windows, without the HUD, and the village stays in view', () => {
+  for (const [W, H] of [[640, 360], [1366, 768], [3440, 1440]]) {
+    const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano'); strictScreen(t);
+    t.ev(`canvas.width = ${W}; canvas.height = ${H}; zoom = zoomFor(${W}, ${H}); calm = { t: 9, boss: 'x' }; state = 'PLAYING'; room = null; enemies = []; 0`);
+    if (!t.ev('ARENAS.lookout && enterLookout()')) return 'there is no cliff';
+    for (const part of [0, 0.5, 1]) {
+      t.ev(`player.x = 80 + ${part} * (arena.w - 160); globalThis.said = []; ctx.fillText = s => { said.push(String(s)); }; draw();`);
+      const said = t.ev('said.join("|")'); if (/HP|Lv|Dash/.test(said)) return `${W}: the HUD shows ${said.slice(0, 60)}`;
+      if (part === 0.5 && !said.includes('The village still stands. Keep going.')) return `${W}: no line in the middle, only "${said}"`;
+      if (part !== 0.5 && said) return `${W}: "${said}" at ${part}`;
+      const [x, y] = t.ev('villageOnScreen()'); if (!(x > W * 0.15 && x < W * 0.85 && y > H * 0.1 && y < H * 0.8)) return `${W}x${H} at ${part}: the village is at ${x | 0},${y | 0}`;
+      const foot = t.ev('canvas.height / 2 + (player.y + FEET - view().y) * zoom'); if (foot > H - 4) return `${W}x${H}: the wizard's feet are off the screen`;
+    }
   }
   return '';
 });

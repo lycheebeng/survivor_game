@@ -2,6 +2,21 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-23: One long run, from the Volcano to the Sea
+
+- **What** (`index.html`): the Volcano and the Sea are now one run (`RUN` `:659`).
+  - **After Cindermane:** the other monsters fall, nothing can hurt you, and after a short quiet the nearest gate opens (`bossDown` `:811`). You get a card with 40 coins.
+  - **Cliff walk:** you see your village still standing in the valley, then the shop, then the Sea (`enterLookout` `:829`, view in `maps/lookout.js`).
+  - Level, skills, items and coins stay with you. Dying starts again at the Volcano. The map screen and unlocking are gone; Cloud and Mountain are hidden until they are built.
+  - The title shows your furthest point and best time (`:660`). Pressing Enter on the end screen opens the title and no longer starts a game by itself (`:704`).
+  - The Sea is tougher, because you arrive strong: monsters have 3.5 times the health, Tidemaw 1.5 times (`:244`), and monsters hit twice as hard as before (`SEA_HIT` `:1110`).
+- **Why:** you wanted it to feel like finishing a tough war and going on to save your village.
+- **Checked:** 99 arena and 159 combat tests, 5 full runs, pictures. A separate review found the Enter bug and monsters that stayed white after the boss; both fixed with a test first.
+- **Balance:** the bot reaches the Sea in 41 of 84 runs and wins 27 of those 41 (66%). A Tidemaw fight takes about 42 seconds. Most losses are in stage 3 of the Sea.
+- **The test bot** plays the whole run, 4 games at a time (`tools/sim.js`). To start just before the Sea: `game.arrive('emberkit')` in the console.
+- **Not known:** how it feels to you, and how smooth it is in play. On a very wide, low window the village can slide off the top of the cliff view.
+- **Skills:** brainstorming, writing-plans, executing-plans, test-driven-development, game-visuals, level-design, verify. "approve, proceed to build" started it.
+
 ## 2026-12-23: Tidemaw is harder
 
 - **What** (`index.html`): Tidemaw has 2 times the health of the other bosses (`hp` in its row `:1053`, used at `:1365`) and waits 1.4 to 2.55 seconds between skills (first 2 to 3.5, then 0.8 to 1.6, now the middle), and 0.875 to 1.6 seconds after half health. It starts no other skill while its wave is still closing (`:1090`). Normal Sea monsters hit 50% as hard instead of 55% (`SEA_HIT` `:1062`), so more games reach the boss.
