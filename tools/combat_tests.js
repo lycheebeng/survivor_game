@@ -1144,6 +1144,197 @@ test('the four sea attacks stop when a gate opens, and wait while a card is open
   }
   return '';
 });
+// ---- Tidemaw, the Sea boss ----
+// The Sea without rocks or ship, the boss as the only enemy, dx, dy from you in the middle of the map; dry sand, or knee-deep water everywhere.
+function maw(dx, dy = 0, wet = false) {
+  const s = duel(dx, dy, 'emberkit', [], 'sea'), { t, p } = s; t.enemies().length = 0;
+  t.ev(`seaHeight(arena, 0, 0); arena.heights.f.fill(${wet ? 0 : 9}); arena.grid = arena.grid.map(r => r.replace(/[SRP~12=]/g, '${wet ? '~' : '.'}')); sharks.length = 0;`);
+  const e = t.spawnEnemy('torrentail', true); p.x = 800; p.y = 544; e.x = p.x + dx; e.y = p.y + dy; e.hp = e.maxHp = 1e6; e.lungeCd = 99;
+  t.ev('boss = enemies[0]'); s.e = e; return s;
+}
+const MAW_WAIT = { geyser: 0.6, jet: 1.0, tide: 1.2 }; // how long each warning lasts
+const cast = (kind, dx, dy = 0, wet = false) => { const s = maw(dx, dy, wet); s.e.raged = kind === 'tide'; s.t.ev(`beginSkill(enemies[0], '${kind}')`); return s; }; // this skill's warning has just begun
+const onGround = (game, kind) => game.peek().hazards.filter(h => h.kind === kind);
+const hitsOn = (s, secs, each = () => {}) => { let n = 0, hp = s.p.hp; const at = []; for (let i = 0; i < secs * 60; i++) { each(i / 60); s.game.step(1); if (s.p.hp < hp - 1e-6) { n++; at.push(+(i / 60).toFixed(2)); } hp = s.p.hp; } return at; }; // when you lost health
+test('the Sea boss is Tidemaw, with the health of the old giant', () => {
+  const { game, t } = load(); game.seed(1); game.start('emberkit', 'sea'); game.skipToWave(4);
+  const said = t.ev('banner.text'), b = t.ev('boss'); if (!said.includes('Tidemaw') || said.includes('Torrentail')) return `banner: ${said}`;
+  const giant = t.ev('SPECIES.torrentail.hp * (1 + boss.born / 90) * BOSS_HP_MULT'); if (b.id !== 'torrentail' || Math.abs(b.maxHp - giant) > 1e-6) return `health ${b.maxHp}, not ${giant}`;
+  return t.ev("Object.keys(bossRow(boss).skills).join()") === 'geyser,jet,tide' ? '' : 'other skills';
+});
+test('Tidemaw never uses the same skill twice in a row, and Closing Tide only after half health', () => {
+  for (const raged of [false, true]) {
+    const { game, p, e } = maw(150), seen = []; e.raged = raged; e.lungeCd = 0;
+    while (seen.length < 60) { if (until(game, () => e.mode === 'windup', 600) >= 600) return `no skill after ${seen.length}`; seen.push(e.attack); Object.assign(e, { mode: 'chase', modeLeft: 0, lungeCd: 0, x: p.x + 150, y: p.y }); }
+    if (seen.some((k, i) => k === seen[i - 1])) return 'the same skill twice: ' + seen.join(' ');
+    for (const k of ['geyser', 'jet', 'tide']) { const n = seen.filter(x => x === k).length; if (k === 'tide' && !raged ? n : n < 10) return `${raged ? 'after' : 'before'} half health: ${k} ${n} of 60`; }
+  }
+  return '';
+});
+test('Tidemaw roars at half health, and is slower on land than in water', () => {
+  const s = maw(250); s.e.lungeCd = 0; halfHealth(s.e); s.game.step(1); if (s.e.mode !== 'roar' || !s.e.raged) return `at half health: ${s.e.mode}`;
+  const far = wet => { const m = maw(100, 0, wet), x = m.e.x; m.game.step(30); return x - m.e.x; }, land = far(false), sea = far(true);
+  return land > 10 && sea > land * 1.3 ? '' : `half a second: ${land.toFixed(0)} px on land, ${sea.toFixed(0)} px in water`;
+});
+const SEA_POSES = { idle: [6, 7], haul: [8, 8], swim: [8, 9], slap: [5, 5], rear: [4, 5], jet: [4, 10], roar: [5, 5], slap_sea: [5, 5], rear_sea: [4, 5], jet_sea: [4, 10], roar_sea: [5, 5] };
+function seaSheets({ t }) { // stand-ins of the right size, like sheets()
+  for (const m in SEA_POSES) t.ev(`SPRITES['boss/tidemaw_${m}'] = { sheet: '${m}', width: ${SEA_POSES[m][0] * 192}, height: 960 }`);
+  t.ev("SPRITES.torrentail = { sheet: 'torrentail', width: 32, height: 32 }"); t.ev('globalThis.__drawn = []; ctx.drawImage = (img, ...a) => { if (img.sheet) __drawn.push([img.sheet, ...a.slice(0, 4)]); }');
+  return () => t.ev('__drawn.splice(0)');
+}
+test('the pictures of Tidemaw are all there and as big as the game thinks', () => {
+  const { t } = load(), have = t.ev('SEA_POSES'); if (JSON.stringify(have) !== JSON.stringify(SEA_POSES)) return 'other frames or speeds: ' + JSON.stringify(have);
+  for (const m of [...Object.keys(SEA_POSES), 'fin']) { const b = fs.readFileSync(path.join(root, `sprites/boss/tidemaw_${m}.png`)), w = b.readUInt32BE(16), h = b.readUInt32BE(20), n = m === 'fin' ? 6 : SEA_POSES[m][0]; if (w !== n * 192 || h !== 960) return `${m}: ${w}x${h}`; }
+  return '';
+});
+test('every pose of Tidemaw can be drawn, in water and on sand', () => {
+  const seen = new Set(); let bad = '';
+  for (const wet of [false, true]) for (const [k] of SIDES) {
+    const a = k * Math.PI / 4, s = maw(-Math.cos(a) * 150, -Math.sin(a) * 150, wet), { game, t, p, e } = s, drawn = seaSheets(s); strictScreen(t);
+    const look = () => {
+      const was = JSON.stringify(e); t.ev('if (enemies[0].mode === "windup" || enemies[0].mode === "lunge") drawWarning(enemies[0]); hazards.forEach(drawHazard); drawEnemy(enemies[0])'); if (JSON.stringify(e) !== was) bad = `drawing changed it during ${e.mode}`;
+      for (const [m, x, y, w, h] of drawn()) { seen.add(m); if (!SEA_POSES[m]) bad = `drew ${m}`; else if (m !== 'idle' && m !== 'haul' && m.endsWith('_sea') !== wet && m !== 'swim') bad = `drew ${m} ${wet ? 'in water' : 'on sand'}`; else if (w !== 192 || h !== 192 || !(x >= 0 && x < SEA_POSES[m][0] * 192 && x % 192 === 0) || !(y >= 0 && y < 960 && y % 192 === 0)) bad = `${m} at ${x},${y}`; }
+    };
+    const pose = () => { drawn(); look(); return t.ev('bossPose(enemies[0])')[0]; };
+    game.step(1); e.pace = 0; if (pose() !== (wet ? 'swim' : 'idle')) return `standing still, wet ${wet}: ${pose()}`;
+    for (let i = 0; i < 20; i++) { e.pace = 60; e.walked += 5; if (pose() !== (wet ? 'swim' : 'haul')) return `moving, wet ${wet}: ${pose()}`; }
+    for (const kind of ['geyser', 'jet', 'tide']) {
+      Object.assign(e, { x: p.x - Math.cos(a) * 150, y: p.y - Math.sin(a) * 150, lungeCd: 99, raged: kind === 'tide' }); t.ev(`hazards.length = 0; beginSkill(enemies[0], '${kind}')`);
+      until(game, () => { look(); e.flash = game.peek().time % 0.4 < 0.1 ? 0.1 : 0; return e.mode === 'chase'; }); if (e.mode !== 'chase') return `${kind} never ended`; e.lungeCd = 99;
+    }
+    e.raged = false; e.hp = e.maxHp * 0.4; e.lungeCd = 99; game.step(1); if (e.mode !== 'roar') return e.mode; until(game, () => { look(); return e.mode !== 'roar'; });
+    if (bad) return `you at step ${k}: ${bad}`;
+  }
+  const missing = Object.keys(SEA_POSES).filter(m => !seen.has(m)); return missing.length ? `never drawn: ${missing}` : '';
+});
+test('without its pictures a big Torrentail is drawn, and it still has its three skills', () => {
+  const s = maw(150), { game, t, e } = s, drawn = seaSheets(s); strictScreen(t); for (const m in SEA_POSES) t.ev(`delete SPRITES['boss/tidemaw_${m}']`);
+  for (const kind of ['geyser', 'jet', 'tide']) { t.ev(`beginSkill(enemies[0], '${kind}')`); let some = 0; until(game, () => { some += game.peek().hazards.length; t.ev('if (enemies[0].mode !== "chase") drawWarning(enemies[0]); hazards.forEach(drawHazard); drawEnemy(enemies[0])'); return e.mode === 'chase'; }); e.lungeCd = 99; if (!some) return `${kind} left nothing`; }
+  const got = new Set(drawn().map(d => d[0])); return got.size === 1 && got.has('torrentail') ? '' : `drew ${[...got]}`;
+});
+
+// Geyser Chain
+test('Geyser Chain: five circles, 0.35s apart, each where you are, each bursts 0.9s later', () => {
+  const s = cast('geyser', 200), { game, p, e } = s, born = [], life = new Map(); let i = 0, bad = '';
+  until(game, () => { p.y += 2; i++; for (const h of onGround(game, 'geyser')) { if (!life.has(h)) { life.set(h, i); born.push(i / 60); if (Math.hypot(h.x - p.x, h.y - p.y) > 6 || h.r !== 60) bad = `a circle of ${h.r} px at ${h.x - p.x},${h.y - p.y} from you`; } } for (const [h, n] of life) if (h.life <= 0 && !h.gone) { h.gone = true; if (Math.abs((i - n) / 60 - 0.9) > 0.04) bad = `burst after ${(i - n) / 60}s`; } return e.mode === 'chase'; });
+  if (bad) return bad; if (born.length !== 5) return `${born.length} circles`;
+  for (let k = 1; k < 5; k++) if (Math.abs(born[k] - born[k - 1] - 0.35) > 0.04) return `at ${born}`;
+  return Math.abs(born[0] - MAW_WAIT.geyser) < 0.05 ? '' : `the first at ${born[0]}s`;
+});
+test('Geyser Chain: standing still is hit twice, walking on is never hit, also in water and by a slowed boss', () => {
+  for (const slow of [1, 0.2]) {
+    const s = cast('geyser', 200); if (slow < 1) Object.assign(s.e, { slowUntil: 1e9, slowBy: slow }); const at = hitsOn(s, slow < 1 ? 12 : 4); if (at.length !== 2) return `standing, slow ${slow}: hit at ${at}`; if (slow === 1 && at[0] < MAW_WAIT.geyser + 0.85) return `hit already at ${at[0]}s`;
+  }
+  for (const wet of [false, true]) { const s = cast('geyser', 200, 0, wet); s.game.press('ArrowDown', true); const at = hitsOn(s, 3.2); if (at.length) return `walking, wet ${wet}: hit at ${at}`; if (Math.abs(s.p.y - 544) < 200) return 'you did not walk'; }
+  return '';
+});
+
+// Tide Cutter
+test('Tide Cutter: the aim follows you, then holds for the last 0.5s; a side step gets you out', () => {
+  const s = cast('jet', 250), { game, p, e } = s; let still = 0, was = null;
+  const n = until(game, () => { p.y += 1; still = e.lungeAng === was ? still + 1 : 0; was = e.lungeAng; return e.mode !== 'windup'; });
+  if (Math.abs(n / 60 - MAW_WAIT.jet) > 0.05) return `warned ${n / 60}s`; if (Math.abs(still / 60 - 0.5) > 0.05) return `aim held ${still / 60}s`;
+  const q = cast('jet', 250); q.e.lungeAng = Math.PI; until(q.game, () => q.e.modeLeft <= 0.45); q.p.y += 50; const at = hitsOn(q, 4); return at.length ? `hit at ${at} after a side step` : '';
+});
+test('Tide Cutter: the jet runs along the line, hits once, and the wet line bursts 0.8s later for a second hit', () => {
+  const near = hitsOn(cast('jet', 100), 4), far = hitsOn(cast('jet', 400), 4); // 100 and 400 px along a line of 420
+  if (near.length !== 2 || far.length !== 2) return `hits near ${near}, far ${far}`;
+  if (near[0] > 1.35 || far[0] < 1.65 || far[0] > 1.85) return `the jet came at ${near[0]} and ${far[0]}`;
+  return Math.abs(near[1] - 2.6) < 0.06 && Math.abs(far[1] - 2.6) < 0.06 ? '' : `the line burst at ${near[1]} and ${far[1]}`;
+});
+test('Tide Cutter: past the end of the line, and with the boss slowed, nothing extra hits', () => {
+  const s = cast('jet', 445); let at = hitsOn(s, 4); if (at.length) return `hit at 445 px: ${at}`;
+  const q = cast('jet', 200); Object.assign(q.e, { slowUntil: 1e9, slowBy: 0.2 }); at = hitsOn(q, 16); return at.length === 2 ? '' : `slowed: hits at ${at}`;
+});
+test('Tide Cutter: a wall ends the jet and the burst alike', () => {
+  const s = cast('jet', 300), { game, t, p, e } = s; t.ev(`{ const r = Math.floor(${p.y} / 32), c = Math.floor(${p.x} / 32) + 3; for (const q of [r - 3, r - 2, r - 1, r, r + 1, r + 2, r + 3]) arena.grid[q] = arena.grid[q].slice(0, c) + 'R' + arena.grid[q].slice(c + 1); }`);
+  if (!t.solidAt(t.arena(), p.x + 96, p.y)) return 'no wall between you'; const at = hitsOn(s, 4); if (at.length) return `through the wall at ${at}`;
+  e.lungeAng = Math.PI; const len = t.ev('jetReach(enemies[0])'), wall = e.x - (Math.floor(p.x / 32) + 4) * 32; return Math.abs(len - wall) < 1 ? '' : `the line is ${len} px, the wall ${wall} px away`;
+});
+
+// Closing Tide
+test('Closing Tide: the ring and its gap stay where they were first shown, and close in 2.6s', () => {
+  const s = cast('tide', 200), { game, p, e } = s, x = p.x, y = p.y, gap = e.gap; p.x += 30; let n = until(game, () => e.mode !== 'windup');
+  if (Math.abs(n / 60 - MAW_WAIT.tide) > 0.05) return `warned ${n / 60}s`; const h = onGround(game, 'tide')[0]; if (!h) return 'no wave';
+  if (h.x !== x || h.y !== y || h.gap !== gap || Math.abs(h.r - 270) > 5) return 'the wave is not where it was shown'; const r0 = h.r; game.step(60); if (Math.abs(r0 - h.r - 270 / 2.6) > 6) return `closed ${r0 - h.r} px in a second`;
+  p.x += 500; n = until(game, () => !onGround(game, 'tide').length); return Math.abs((n + 60) / 60 - 2.6) < 0.06 ? '' : `it took ${(n + 60) / 60}s`;
+});
+test('Closing Tide: standing still is hit, out through the gap or a dash through the wave not at all', () => {
+  const at = hitsOn(cast('tide', 200), 5.2); if (at.length !== 1) return `standing still: hits at ${at}`; // in the very middle the column comes right after the wave, while you are still safe from the first hit
+  const out = cast('tide', 200), g = out.e.gap, cx = out.p.x, cy = out.p.y; until(out.game, () => out.e.mode !== 'windup');
+  const gone = hitsOn(out, 3.4, t => { const d = Math.min(330, t * 100); out.p.x = cx + Math.cos(g) * d; out.p.y = cy + Math.sin(g) * d; }); if (gone.length) return `through the gap at 100 px/s: hit at ${gone}`; // 100 px/s = wading
+  const wrong = cast('tide', 200); until(wrong.game, () => wrong.e.mode !== 'windup'); const w = hitsOn(wrong, 2.6, t => { const d = Math.min(330, t * 100); wrong.p.x = cx - Math.cos(wrong.e.gap) * d; wrong.p.y = cy - Math.sin(wrong.e.gap) * d; }); if (w.length !== 1) return `away from the gap: hits at ${w}`;
+  const q = cast('tide', 200); until(q.game, () => q.e.mode !== 'windup'); q.p.x = cx - Math.cos(q.e.gap) * 200; q.p.y = cy - Math.sin(q.e.gap) * 200; let done = 0;
+  const d = hitsOn(q, 3.2, () => { const h = onGround(q.game, 'tide')[0]; if (h && h.r < 226) done++; if (done === 1) q.p.dashLeft = 0.2; if (done && done <= 12) { q.p.x -= Math.cos(q.e.gap) * 13; q.p.y -= Math.sin(q.e.gap) * 13; } }); // 160 px, like a real dash
+  return d.length ? `dashing: hit at ${d}` : '';
+});
+test('Closing Tide: the gap leads to open ground from every place on the Sea', () => {
+  const { game, t } = load(); game.seed(1); game.start('emberkit', 'sea'); game.skipToWave(4); t.noSpawns(); const e = t.ev('boss'), A = t.arena(); let n = 0; const bad = [];
+  for (let r = 1; r < A.rows - 1; r++) for (let c = 1; c < A.cols - 1; c++) {
+    const x = (c + 0.5) * 32, y = (r + 0.5) * 32; if (t.ev(`touchesSolid(arena, ${x}, ${y}, 12)`)) continue; n++;
+    e.x = x + 200; e.y = y; const g = t.ev(`tideGap(enemies.find(e => e.boss), ${x}, ${y})`);
+    for (let d = 0; d <= 282; d += 6) if (t.ev(`touchesSolid(arena, ${x + Math.cos(g) * d}, ${y + Math.sin(g) * d}, 12)`)) { bad.push(`${c},${r} at ${d}`); break; }
+  }
+  if (n < 1000) return `only ${n} places`; return bad.length ? `${bad.length} of ${n} blocked: ${bad.slice(0, 12).join('; ')}` : '';
+});
+test('Tidemaw also works on the endless Sea, without the map file', () => {
+  const { game, t } = load(mapFiles.filter(f => !f.includes('ARENAS.sea'))); game.seed(1); game.start('emberkit', 'sea'); game.skipToWave(5); t.noSpawns(); const p = game.peek().player; p.level = 999; p.hp = p.maxHp = 1e6; game.peek().team.length = 0;
+  if (t.arena()) return 'still an arena'; const e = t.ev('boss'); if (!e || !t.ev('bossRow(boss)')) return 'no Tidemaw'; e.raged = true; strictScreen(t);
+  for (const kind of ['geyser', 'jet', 'tide']) { e.x = p.x + 200; e.y = p.y; t.ev(`beginSkill(boss, '${kind}')`); let some = 0; until(game, () => { t.ev('draw()'); some += game.peek().hazards.length; return e.mode === 'chase'; }); if (!some) return `${kind}: nothing`; e.lungeCd = 99; }
+  return '';
+});
+test('when Tidemaw dies or a new run starts, no attack of it stays on the ground; a card stops the wave', () => {
+  const s = cast('tide', 200), { game, t, p, e } = s; until(game, () => e.mode !== 'windup'); game.step(10);
+  const h = onGround(game, 'tide')[0], r = h.r; t.ev("state = 'LEVEL_UP'"); game.step(30); if (h.r !== r) return 'the wave went on during a card'; t.ev("state = 'PLAYING'");
+  p.level = 999; e.hp = 1; t.hitEnemy(e, 50, { type: 'air', style: {}, vx: 1, vy: 0 }); const hp = p.hp; game.step(240); if (p.hp < hp) return 'it hit you after its death';
+  game.start('emberkit', 'sea'); return game.peek().hazards.length ? 'the next run starts with an attack' : '';
+});
+test('the big fin circles in the deep water in stage 3 of the Sea, and only there', () => {
+  const { game, t } = load(); game.seed(1); game.start('emberkit', 'sea'); if (t.ev('bigFin()')) return 'already there in stage 1';
+  t.ev('wave = 3'); let seen = 0, last = null; const far = new Set(), before = JSON.stringify(t.ev('SPECIES.torrentail'));
+  for (let i = 0; i < 4000; i++) {
+    t.ev(`time = ${i / 60}`); const f = t.ev('bigFin()'); if (!f) { last = null; continue; } seen++; far.add(`${Math.round(f.x / 200)},${Math.round(f.y / 200)}`);
+    if ('~='.includes(t.ev(`tileAt(arena, ${f.x}, ${f.y})`)) === false && !t.ev(`inSea(${f.x}, ${f.y})`)) return `on dry ground at ${f.x},${f.y}`;
+    if (t.ev(`tileAt(arena, ${f.x}, ${f.y})`) === '=') return 'on a plank road'; if (last && Math.hypot(f.x - last.x, f.y - last.y) > 4) return 'it jumped'; last = f;
+  }
+  if (seen < 2500 || far.size < 12) return `seen ${seen} times of 4000, in ${far.size} places`; t.ev('wave = 4'); return t.ev('bigFin()') ? 'still there when the boss is here' : '';
+});
+test('every effect of Tidemaw has its own 3D look, and its glow a lamp', () => {
+  const { t } = load(), looks = t.ev('typeof fx3d === "undefined" ? null : Object.keys(fx3d.LOOKS)') || [...fs.readFileSync(path.join(root, 'fx3d.js'), 'utf8').matchAll(/^    (\w+)\(e\) \{/gm)].map(m => m[1]), used = new Set();
+  for (const kind of ['geyser', 'jet', 'tide']) { const s = cast(kind, 150); seaScreen(s.t); until(s.game, () => { for (const f of s.t.ev('effects')) if (f.hit && !f.flash) used.add(f.fx + '_hit'); for (const p of s.t.ev('enemies.flatMap(jetPuffs).concat(hazards.flatMap(wavePuffs))')) used.add(p.look); s.t.ev('draw()'); return s.e.mode === 'chase' && !s.game.peek().hazards.length; }, 900); }
+  for (const id of ['geyser_hit', 'column_hit', 'jet', 'wave']) if (!used.has(id)) return `never used: ${id}`;
+  const none = [...used].filter(id => !looks.includes(id)); return none.length ? `no look for ${none}` : '';
+});
+test('Tidemaw does not pick Tide Cutter when a rock beside the line would stop it before you', () => {
+  const s = maw(-280), { t, e, p } = s, T = 32, row = Math.floor((p.y - 30) / T), col = Math.floor((p.x - 140) / T);
+  const free = t.ev(`skillsFor(enemies[0], ${280}).join()`); if (!free.includes('jet')) return `on open ground: ${free}`;
+  t.ev(`arena.grid[${row}] = arena.grid[${row}].slice(0, ${col}) + 'R' + arena.grid[${row}].slice(${col + 1})`);
+  if (!t.ev(`solidAt(arena, ${(col + 0.5) * T}, ${(row + 0.5) * T})`) || !t.ev(`clearWalk(arena, ${e.x}, ${e.y}, ${p.x}, ${p.y}, 0)`)) return 'the scene is wrong';
+  const then = t.ev(`skillsFor(enemies[0], ${280}).join()`); return then === 'geyser' ? '' : `with a rock beside the line: ${then}`;
+});
+test('Tidemaw uses Geyser Chain again when a rock leaves it nothing else, but only then', () => {
+  const s = maw(-280), { t, e, p } = s, T = 32, row = Math.floor((p.y - 30) / T), col = Math.floor((p.x - 140) / T), may = d => t.ev(`skillsFor(enemies[0], ${d}).join()`);
+  e.last = 'geyser'; if (may(280) !== 'jet') return `on open ground after a Geyser Chain: ${may(280)}`;
+  if (may(380) !== '') return `too far for anything else it should come closer first, not: ${may(380)}`;
+  t.ev(`arena.grid[${row}] = arena.grid[${row}].slice(0, ${col}) + 'R' + arena.grid[${row}].slice(${col + 1})`);
+  return may(280) === 'geyser' ? '' : `with a rock beside the line: "${may(280)}"`;
+});
+for (const part of [0, 1, 2, 3]) test(`Tidemaw comes round every rock and ship to you and keeps attacking (${part + 1} of 4)`, () => {
+  const { game, t, p, next } = seats(12), idle = []; t.ev('wave = 4; tide = 2.5');
+  for (let i = 0; i < 40; i++) {
+    const s = next(); if (i % 4 !== part) continue;
+    game.seed(i + 1); p.x = s.x; p.y = s.y; t.ev('enemies.length = 0; hazards.length = 0'); const e = t.spawnEnemy('torrentail', true); t.ev('boss = enemies[0]'); e.hp = e.maxHp = 1e9;
+    let late = 0, before = 'chase'; const x0 = e.x, y0 = e.y;
+    for (let n = 0; n < 60 * 40; n++) { p.x = s.x; p.y = s.y; game.step(1); if (e.mode !== before && before === 'chase' && n > 60 * 15) late++; before = e.mode; }
+    if (late < 3) idle.push(`you ${s.x | 0},${s.y | 0}: from ${x0 | 0},${y0 | 0} to ${e.x | 0},${e.y | 0}, ${late} attacks in the last 25 s`);
+  }
+  return idle.length ? `${idle.length} of 10: ${idle.slice(0, 3).join('; ')}` : '';
+});
+test('at the Sea normal monsters hit for 55%, a boss and the other maps are as before', () => {
+  const hit = (map, boss) => { const { game, t } = load(); game.seed(1); game.start('emberkit', map); t.ev('time = 120'); return t.spawnEnemy('drizzlet', boss).dmg; };
+  const all = [hit('sea', false), hit('volcano', false), hit('cloud', false), hit('sea', true), hit('volcano', true)].map(d => +d.toFixed(3)).join();
+  return all === '7.7,14,10.4,35,35' ? '' : `hits for ${all}`;
+});
 test('a test file that cannot share out its tests says so, instead of passing with nothing run', () => {
   for (const file of ['combat_tests.js', 'arena_tests.js']) { const env = { ...process.env, PART: '0' }; delete env.CLAIMS; if (require('child_process').spawnSync(process.execPath, [path.join(__dirname, file)], { env, stdio: 'ignore' }).status === 0) return `${file} ran nothing and passed`; }
   return '';

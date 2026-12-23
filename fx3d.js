@@ -156,6 +156,12 @@ const fx3d = (() => {
   }
 
   // ---------- What each skill is made of. e: x, y, a = heading, t = seconds alive, k = 0 (new) to 1 (over), R = radius, s = random number ----------
+  function spout(e, R, H) { // a column of water shoots out of the ground and falls back: a tall tube, a crown of spray at its foot and a ring that runs to the edge
+    const up = Math.sin(Math.min(1, e.k * 1.25 + 0.12) * Math.PI) ** 0.6, wide = R * out(Math.min(1, e.k * 2.5)), end = melt(e.k, 0.4);
+    if (up > 0.03) { tube('water', e.x, e.y, R * 0.5, R * 0.3, H * up, end - 0.12, { seed: e.s, wrap: [1.4, 3, 2, 9], top: 0.35 }); crown('water', e.x, e.y, wide * 0.95, R * 0.75 * up, end, { seed: e.s + 3 }); }
+    ring('water', e.x, e.y, 0, 0.72, end, { size: [wide, wide / TILT, 1], seed: e.s + 5, wrap: [2, 1.5, 1, 2] });
+    light('water', e.x, e.y, R * 2.2, 0.6 * (1 - e.k));
+  }
   const LOOKS = {
     fireball(e) { ball('fire', e.x, e.y, 13, 0.12, { z: 12, seed: e.s }); tail('fire', e.x, e.y, 12, e.a, 13, 52, 0.36, { seed: e.s }); light('fire', e.x, e.y, 60, 0.6); },
     fireball_hit(e) { boom('fire', e.x, e.y, 70, e.k, e.s); },
@@ -260,6 +266,12 @@ const fx3d = (() => {
       burst(e, 6, R * 0.45, Math.min(1, e.k * 1.4), 95); burst(e, 10, R * 0.86, Math.min(1, Math.max(0, e.k - 0.1) * 1.25), 120);
       chunks('magma', e.x, e.y, 10, R * 0.9, 12, e.k, e.s); light('fire', e.x, e.y, R * 1.5, 0.8 * (1 - e.k));
     },
+    // Tidemaw, the Sea boss. Its circles too are as wide as they are high
+    geyser_hit(e) { spout(e, e.R, e.R * 1.9); },
+    column_hit(e) { spout(e, e.R, e.R * 3); spout({ ...e, s: e.s + 9 }, e.R * 0.6, e.R * 2); },
+    jet(e) { tail('water', e.x, e.y, 0, e.a, e.r, 85, 0.42, { seed: e.s, P: [0.9, 0.7, 0.6, 0], wrap: [1.6, 3, 5, 14], top: 0.3 }); }, // a piece of its stream
+    jet_hit(e) { crown('water', e.x, e.y, e.r * 1.25, e.r * 1.1, 0.42, { seed: e.s }); light('water', e.x, e.y, e.r * 4, 0.5); }, // the splash at its front
+    wave(e) { add(WAVE, 'water', e.x, e.y, { size: [e.r * 0.9, e.wide * 0.6, 34], turn: e.a, wrap: [3, 1.2, 0, 1.6], cut: -0.1, top: 0.45, seed: e.s }); }, // one crest of the closing wave
     frozen(e) { for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + 0.5; spike('ice', e.x + Math.cos(a) * e.R, e.y + Math.sin(a) * e.R * TILT, e.R * 0.32, e.R * (0.9 + (i % 3) * 0.35), { P: [0.5, 0, 0, 0], turn: a, seed: i, back: Math.sin(a) < 0 }); } },
   };
 
@@ -271,7 +283,7 @@ const fx3d = (() => {
     for (const z of world.zones) if (LOOKS[z.fx]) { const t = (z.max || z.life) - z.life; LOOKS[z.fx]({ x: z.x, y: z.y, t, R: z.r, g: 0.15 + 0.85 * out(Math.min(1, t / 0.35)), end: 0.7 * Math.max(0, 1 - z.life / 0.45), s: 0 }); }
     for (const p of world.shots) if (LOOKS[p.style.fx] && seen(p, cam, 120)) LOOKS[p.style.fx]({ x: p.x, y: p.y, a: Math.atan2(p.vy, p.vx), t: p.max - p.life, k: 1 - p.life / p.max, s: seedOf(p) });
     for (const f of world.effects) { const id = f.hit ? f.fx + '_hit' : f.fx; if (!LOOKS[id] || !seen(f, cam, f.size + 200)) continue; const t = f.max - f.life; LOOKS[id]({ x: f.x + (f.vx || 0) * t, y: f.y + (f.vy || 0) * t, a: f.ang || 0, t, k: Math.min(1, t / f.max), R: f.size / 2, s: seedOf(f) }); }
-    for (const p of world.puffs || []) if (seen(p, cam, 120)) LOOKS.breath({ ...p, x: p.x + p.dx, y: p.y + p.dy }); // Cindermane's fire, from its mouth
+    for (const p of world.puffs || []) if (seen(p, cam, 120)) LOOKS[p.look || 'breath']({ ...p, x: p.x + p.dx, y: p.y + p.dy }); // Cindermane's fire, from its mouth; Tidemaw's water
     for (const e of world.enemies) if (e.icy && seen(e, cam, 60)) LOOKS.frozen({ x: e.x, y: e.y + e.r * 0.6, R: e.r + 4 });
     if (world.calm) for (const l of lights) l.a *= 0.4; // the K switch: softer light
     return true;

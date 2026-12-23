@@ -2,6 +2,20 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-23: Tidemaw, the boss of the Sea (part 3 of 3)
+
+- **What** (`index.html`): an old orca in bronze armour with three skills (`BOSSES` `:1052`).
+  - **Geyser Chain:** five circles, one after another, where you stand (`:1185`).
+  - **Tide Cutter:** a straight water jet; the wet line it leaves bursts a moment later (`:1191`).
+  - **Closing Tide** (after half health): a ring of water closes in. Leave through the gap (`:1215`).
+  - In stage 3 a big fin circles in the deep water; it never hits (`:2469`). Looks: `fx3d.js`. Art: `tools/make_sea_boss.js`, page `sprites/boss/tidemaw_review.html`.
+  - Normal Sea monsters now hit 55% as hard: `SEA_HIT` `:1061`.
+- **Why:** the Sea needed its own end fight. Our own design; only the idea of a big armoured water boss comes from elsewhere.
+- **Checked:** 155 combat and 74 arena tests, 5 full games, pictures of every skill. A separate review found 2 real bugs, both fixed with a test first: the boss got stuck on corners because the way-finding thought it was thinner than it is (`:496`), and it could run out of attacks beside a rock (`:1078`).
+- **Balance:** the bot won 3 of 20 and always died before the boss; now 18 of 40, the low end of the target (9 to 14 of 20). The Volcano plays as before.
+- **Not known:** how hard Tidemaw is for a person. The bot won all 18 games in which it reached the boss, and saw only 2 or 3 boss attacks per fight. While wading, Geyser Chain is hard to walk out of; dash.
+- **Skills:** executing-plans, test-driven-development, systematic-debugging, create-game-assets, stylized-3d-vfx, game-dev-lessons, verify.
+
 ## 2026-12-23: The Sea has its own monsters (part 2 of 3)
 
 - **What** (`index.html`): four new monsters with their own attacks (`SPECIES` `:98`, `ATTACKS` `:997`). Which ones come in each stage: `SEA_MONSTERS` `:1226`.

@@ -278,4 +278,4 @@ if (require.main === module) {
     for (const m in MOVES) { if (file && file !== m) continue; const f = path.join(dir, `cindermane_${m}.png`); fs.writeFileSync(f, png(...sheet(Array.from({ length: MOVES[m].n }, (_, i) => [m, i])))); console.log(path.relative(process.cwd(), f), MOVES[m].n, 'frames'); }
   }
 }
-module.exports = { MOVES, W, H, FOOT };
+module.exports = { MOVES, W, H, FOOT, S, TILT, DIRS, hex, mix, mix3, add, dot, norm, clamp, ease, hash, curve, step, png }; // make_sea_boss.js uses the same tools
