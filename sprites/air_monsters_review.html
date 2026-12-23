@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><title>Air monsters: art review</title>
+<style>
+  body { margin: 0; background: #12122a; color: #e6e4f2; font: 15px system-ui; text-align: center; }
+  h1 { font-size: 20px; margin: 14px 0 2px; } p { margin: 4px auto 10px; color: #b5b2cc; max-width: 900px; min-height: 40px; }
+  canvas { display: block; margin: auto; max-width: 100%; cursor: crosshair; image-rendering: pixelated; }
+  .row { margin: 6px 0; } button { font: inherit; color: inherit; background: #26264a; border: 1px solid #56548a; border-radius: 6px; padding: 6px 12px; margin: 2px; cursor: pointer; }
+  button.on { background: #5a4aa8; border-color: #ffe36b; }
+</style>
+<h1>Air monsters (draft art, not in the game yet)</h1>
+<div class="row" id="who"></div>
+<div class="row" id="kind"></div>
+<p id="say"></p>
+<canvas id="c" width="1120" height="560"></canvas>
+<script>
+// A viewer for the draft art. Nothing here is game code: the attacks are quick sketches of the approved design, with its real times and sizes.
+const W = 1120, H = 560, TAU = Math.PI * 2, RED = '255,96,72';
+const KINDS = {
+  line: { name: 'Line-up', say: 'Top: each new monster turning (front, right, back, left). Below: all of them walking round the island behind your wizard, at the size they have in the game.' },
+  old: { name: 'Older monsters', say: 'The 15 monsters that are in the game already, with their new walk. Top: turning (front, right, back, left). Below: walking behind your wizard, at the size they have in the game.' },
+  tumblit: { name: 'Tumblit', ids: ['tumblit', 'rumblor'], r: [9, 13], say: ['Curls up, shows its whole path, then rolls and bounces off a pillar once. Dizzy afterwards. Stand near the edge and it rolls off the island.', 'Rumblor bounces off pillars twice.'] },
+  galewyrm: { name: 'Galewyrm', ids: ['galewyrm', 'stormwyrm'], r: [9, 13], say: ['Two whirlwinds curve in from both sides and cross where you stood. Step forward or back, out of the crossing.', 'Stormwyrm sends a second pair, aimed at you again.'] },
+  voltusk: { name: 'Voltusk', ids: ['voltusk', 'thundertusk'], r: [10, 14], say: ['Two spears land beside you, then lightning jumps along the line between them. Leave the line.', 'Thundertusk throws a third spear behind you: lightning runs along all three sides. Step towards it.'] },
+  skyrend: { name: 'Skyrend (mini-boss)', ids: ['skyrend', 'skyrend'], r: [20, 20], say: 'A slow storm ball lands where you stood and splits into four small storms. Leave the circle and stand between two arms.' },
+};
+const LINE = ['tumblit', 'rumblor', 'galewyrm', 'stormwyrm', 'voltusk', 'thundertusk', 'skyrend'], LINE_R = [9, 13, 9, 13, 10, 14, 20];
+const OLD = ['emberkit', 'blazefang', 'drizzlet', 'torrentail', 'gustling', 'galeraptor', 'sproutle', 'thornwarden', 'skimpup', 'breakrunner', 'lumibell', 'stormbell', 'reefling', 'reefbrute', 'gloamlure'], OLD_R = [10, 14, 9, 13, 9, 13, 10, 15, 9, 13, 9, 13, 10, 14, 13];
+const FLY = ['galewyrm', 'stormwyrm', 'skyrend', 'gustling', 'galeraptor', 'lumibell', 'stormbell'];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), say = document.getElementById('say'), img = {};
+const WALKS = [...LINE, ...OLD]; // the walk sheets: 4 rows (down, right, up, left) x 8 frames of 48x48, like the wizard's
+for (const id of [...WALKS, ...WALKS.map(id => id + '_walk'), 'tumblit_roll', 'rumblor_roll', 'trainer_walk']) { img[id] = new Image(); img[id].src = id + '.png'; }
+const PILLARS = [{ x: 380, y: 210 }, { x: 700, y: 400 }, { x: 330, y: 440 }, { x: 760, y: 170 }];
+const edge = y => 930 + Math.sin(y / 60) * 22, land = (x, y) => x < edge(y) && x > 10 && y > 10 && y < H - 6; // the island ends on the right, over open sky
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), mix = (a, b, u) => a + (b - a) * u;
+let show = 'line', evolved = 0, clock = 0, foe = null, things = [], hurt = 0, hits = 0;
+const mouse = { x: 560, y: 330 }, wiz = { x: 560, y: 330, walked: 0, row: 0, moving: false };
+
+function reset() {
+  const k = KINDS[show]; things = []; hurt = 0;
+  foe = k.ids ? { x: 200, y: 260, r: k.r[evolved], id: k.ids[evolved], act: 'walk', t: 0, spin: 0, row: 0, walked: 0 } : null;
+  say.textContent = Array.isArray(k.say) ? k.say[evolved] : k.say;
+  for (const b of document.querySelectorAll('button')) b.classList.toggle('on', b.dataset.k === show || b.dataset.e === String(evolved));
+  document.getElementById('kind').style.visibility = Array.isArray(k.say) ? 'visible' : 'hidden';
+}
+function button(box, text, data, pick) { const b = document.createElement('button'); b.textContent = text; Object.assign(b.dataset, data); b.onclick = () => { pick(); reset(); }; document.getElementById(box).append(b); }
+for (const k in KINDS) button('who', KINDS[k].name, { k }, () => { show = k; });
+button('kind', 'Normal', { e: 0 }, () => { evolved = 0; }); button('kind', 'Evolved', { e: 1 }, () => { evolved = 1; });
+cv.onmousemove = e => { const b = cv.getBoundingClientRect(); mouse.x = (e.clientX - b.left) * W / b.width; mouse.y = (e.clientY - b.top) * H / b.height; };
+
+// Which row of the sheet to use. It only turns when the other way is clearly bigger, or it would flicker on a diagonal.
+const faceTo = (row, dx, dy) => Math.abs(dx) > Math.abs(dy) * (row % 2 ? 0.8 : 1.25) ? (dx > 0 ? 1 : 3) : dy > 0 ? 0 : 2;
+
+// ---------- the attacks ----------
+const feet = () => ({ x: wiz.x, y: wiz.y + 14 });
+const near = (x, y, r) => { const p = feet(); return Math.hypot(p.x - x, p.y - y) < r + 7; };
+const nearLine = ([x, y], [x2, y2], r) => { const p = feet(), dx = x2 - x, dy = y2 - y, u = clamp(((p.x - x) * dx + (p.y - y) * dy) / (dx * dx + dy * dy || 1), 0, 1); return Math.hypot(p.x - x - dx * u, p.y - y - dy * u) < r + 7; };
+const hit = shot => { if (shot.hit || hits >= 2) return; shot.hit = true; hits++; hurt = 0.3; };
+const add = (life, low, draw, move) => things.push({ t: 0, life, low, draw, move });
+const go = act => { foe.act = act; foe.t = 0; };
+function toLand(x, y) { for (let i = 0; i < 60 && !land(x, y); i++) { x += Math.sign(W / 2 - x) * 8; y += Math.sign(H / 2 - y) * 4; } return [x, y]; }
+
+function rollPath(f, a) { // the whole path, with its bounces, worked out before the roll starts
+  const pts = [[f.x, f.y]]; let x = f.x, y = f.y, vx = Math.cos(a), vy = Math.sin(a), left = 380, bounces = 1 + evolved, fell = false;
+  while (left > 0 && !fell) {
+    x += vx * 4; y += vy * 4; left -= 4;
+    const p = PILLARS.find(q => Math.hypot(q.x - x, q.y - y) < 27 && (x - q.x) * vx + (y - q.y) * vy < 0);
+    if (p) { if (!bounces--) break; const l = Math.hypot(x - p.x, y - p.y), nx = (x - p.x) / l, ny = (y - p.y) / l, k = 2 * (vx * nx + vy * ny); vx -= k * nx; vy -= k * ny; pts.push([x, y]); left = Math.max(left, 160); }
+    if (x < 20 || y < 20 || y > H - 20) break;
+    fell = x > edge(y);
+  }
+  pts.push([x, y]); return { pts, fell };
+}
+function whirls(f) { // two curves, one from each side, that cross where you stand
+  const p = feet(), a = Math.atan2(p.y - f.y, p.x - f.x), l = Math.hypot(p.x - f.x, p.y - f.y), x0 = f.x, y0 = f.y;
+  for (const s of [1, -1]) {
+    const cx = x0 + Math.cos(a) * l * 0.5 - Math.sin(a) * s * l * 0.62, cy = y0 + Math.sin(a) * l * 0.5 + Math.cos(a) * s * l * 0.62, tl = Math.hypot(p.x - cx, p.y - cy) || 1;
+    const at = u => { const v = Math.min(u, 1), q = 1 - v, over = Math.max(0, u - 1) * l; return [q * q * x0 + 2 * q * v * cx + v * v * p.x + (p.x - cx) / tl * over, q * q * y0 + 2 * q * v * cy + v * v * p.y + (p.y - cy) / tl * over]; };
+    const pts = Array.from({ length: 29 }, (_, i) => at(i / 20));
+    add(0.8, true, o => { line(`rgba(${RED},${0.3 + 0.3 * o.t})`, 34, pts); line('rgba(255,220,200,.8)', 1.5, pts); });
+    add(2.5, false, o => { if (o.t > 0.8) whirl(o.x, o.y, 17); }, o => { [o.x, o.y] = at(clamp((o.t - 0.8) / 1.7, 0, 1) * 1.4); if (o.t > 0.8 && near(o.x, o.y, 17)) hit(o); });
+  }
+}
+function spears(f) {
+  const p = feet(), a = Math.atan2(p.y - f.y, p.x - f.x), side = a + Math.PI / 2, x0 = f.x, y0 = f.y - f.r * 2;
+  const at = [1, -1].map(s => toLand(p.x + Math.cos(side) * 95 * s, p.y + Math.sin(side) * 95 * s)); if (evolved) at.push(toLand(p.x + Math.cos(a) * 120, p.y + Math.sin(a) * 120));
+  const sides = evolved ? [[at[0], at[1]], [at[1], at[2]], [at[2], at[0]]] : [[at[0], at[1]]];
+  for (const [x, y] of at) {
+    add(0.7, true, o => { oval(x, y, 20, 20, `rgba(${RED},.25)`); oval(x, y, 20 * o.t / 0.7, 20 * o.t / 0.7, `rgba(${RED},.4)`); ring(x, y, 20, `rgb(${RED})`, 2); });
+    add(2, false, o => { const u = Math.min(1, o.t / 0.7); spear(mix(x0, x, u), mix(y0, y, u) - Math.sin(u * Math.PI) * 90, u < 1 ? (x - x0) / 260 * (1 - u) + 0.3 : 0.12); }, o => { if (o.t > 0.7 && o.t < 0.78 && near(x, y, 20)) hit(o); });
+  }
+  add(1.5, true, o => { if (o.t > 0.7) for (const s of sides) line(`rgba(${RED},${0.25 + 0.4 * (o.t - 0.7)})`, 26, s); });
+  add(1.9, false, o => { if (o.t > 1.5) for (const s of sides) bolt(...s); }, o => { if (o.t > 1.5 && sides.some(s => nearLine(...s, 13))) hit(o); });
+}
+function stormBall(f) {
+  const p = feet(), x0 = f.x, y0 = f.y - 70, turn = Math.random() < 0.5 ? 0 : Math.PI / 4, arms = [0, 1, 2, 3].map(i => turn + i * Math.PI / 2);
+  add(1.9, true, o => { for (const q of arms) line(`rgba(${RED},${0.18 + 0.12 * o.t})`, 34, [[p.x, p.y], [p.x + Math.cos(q) * 240, p.y + Math.sin(q) * 240]]); oval(p.x, p.y, 34 * o.t / 1.9, 34 * o.t / 1.9, `rgba(${RED},.35)`); ring(p.x, p.y, 34, `rgb(${RED})`, 2.5); });
+  add(1.9, false, o => { const u = clamp((o.t - 0.6) / 1.3, 0, 1); storm(mix(x0, p.x, u), mix(y0, p.y, u) - Math.sin(u * Math.PI) * 30, 10 + Math.min(1, o.t / 0.6) * 14); });
+  add(2.15, false, o => { if (o.t > 1.9) oval(p.x, p.y, 34 * (0.6 + (o.t - 1.9) * 2), 34 * (0.6 + (o.t - 1.9) * 2), `rgba(210,195,255,${0.9 - (o.t - 1.9) * 3.4})`); }, o => { if (o.t > 1.9 && near(p.x, p.y, 34)) hit(o); });
+  for (const q of arms) add(2.8, false, o => { if (o.t > 1.9) storm(o.x, o.y, 13); }, o => { const r = Math.max(0, o.t - 1.9) / 0.9 * 240; o.x = p.x + Math.cos(q) * r; o.y = p.y + Math.sin(q) * r; if (o.t > 1.9 && near(o.x, o.y, 17)) hit(o); });
+}
+function think(f, dt) {
+  const p = feet(), dx = p.x - f.x, dy = p.y - f.y, d = Math.hypot(dx, dy), keep = { tumblit: 60, galewyrm: 220, voltusk: 180, skyrend: 200 }[show]; f.t += dt;
+  if (f.act === 'walk') {
+    const v = d > keep + 15 ? 75 : d < keep - 25 && keep > 60 ? -60 : 0, x = f.x + dx / d * v * dt, y = f.y + dy / d * v * dt;
+    if (land(x, y) && !(show !== 'skyrend' && show !== 'galewyrm' && PILLARS.some(q => Math.hypot(q.x - x, q.y - y) < 26 && Math.hypot(q.x - x, q.y - y) < Math.hypot(q.x - f.x, q.y - f.y)))) { f.x = x; f.y = y; f.moving = v !== 0; f.walked += Math.abs(v) * dt; } else f.moving = false;
+    f.row = f.moving ? faceTo(f.row, dx * v, dy * v) : faceTo(f.row, dx, dy);
+    if (f.t < 1.1 || d > { tumblit: 240, galewyrm: 290, voltusk: 260, skyrend: 300 }[show]) return;
+    hits = 0; f.row = faceTo(f.row, dx, dy); // it looks at you when it attacks
+    if (show === 'tumblit') { go('curl'); Object.assign(f, rollPath(f, Math.atan2(dy, dx)), { i: 1, shot: {} }); const pts = f.pts; add(0.7, true, o => line(`rgba(${RED},${0.35 + 0.3 * o.t})`, 30, pts)); }
+    else { if (show === 'galewyrm') { whirls(f); f.again = evolved; } if (show === 'voltusk') spears(f); if (show === 'skyrend') stormBall(f); go('cast'); }
+  } else if (f.act === 'curl') { if (f.t > 0.7) go('roll'); }
+  else if (f.act === 'roll') {
+    f.spin += dt * 16; let left = 330 * dt;
+    while (left > 0 && f.i < f.pts.length) { const [x, y] = f.pts[f.i], l = Math.hypot(x - f.x, y - f.y); if (l <= left) { f.x = x; f.y = y; left -= l; f.i++; } else { f.x += (x - f.x) / l * left; f.y += (y - f.y) / l * left; left = 0; } }
+    if (near(f.x, f.y, 15)) hit(f.shot);
+    if (f.i >= f.pts.length) go(f.fell ? 'fall' : 'dizzy');
+  } else if (f.act === 'dizzy') { if (f.t > 1.2) go('walk'); }
+  else if (f.act === 'fall') { f.spin += dt * 10; if (f.t > 1.4) { f.x = 120; f.y = 280; go('walk'); } }
+  else if (f.act === 'cast') { if (f.again && f.t > 0.6) { f.again = 0; whirls(f); } if (f.t > { galewyrm: 2.7 + evolved * 0.6, voltusk: 2, skyrend: 2.8 }[show]) go('walk'); }
+}
+function update(dt) {
+  clock += dt; hurt = Math.max(0, hurt - dt);
+  const dx = mouse.x - wiz.x, dy = mouse.y - wiz.y, d = Math.hypot(dx, dy); wiz.moving = d > 4;
+  if (wiz.moving) { const s = Math.min(d, 160 * dt), x = wiz.x + dx / d * s, y = wiz.y + dy / d * s; if (land(x + 8, y + 20)) { wiz.x = x; wiz.y = y; wiz.walked += s; } else wiz.moving = false; wiz.row = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : dy > 0 ? 0 : 2; }
+  think(foe, dt); for (const o of things) { o.t += dt; if (o.move) o.move(o); } things = things.filter(o => o.t < o.life);
+}
+
+// ---------- drawing ----------
+const oval = (x, y, rx, ry, color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x, y, Math.max(0, rx), Math.max(0, ry), 0, 0, TAU); ctx.fill(); };
+const ring = (x, y, r, color, w) => { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke(); };
+function line(color, w, pts) { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke(); }
+function whirl(x, y, r) { oval(x, y + 3, r, r * 0.4, 'rgba(20,16,44,.35)'); for (let i = 0; i < 6; i++) { const w = r * (0.35 + i * 0.16), a = clock * 11 + i; ctx.strokeStyle = i % 2 ? '#e9fff4' : '#9fdcc8'; ctx.lineWidth = 4; ctx.beginPath(); ctx.ellipse(x + Math.sin(clock * 9 + i) * 3, y - i * 9, w, w * 0.4, 0, a, a + 4.4); ctx.stroke(); } }
+function spear(x, y, tilt) { ctx.save(); ctx.translate(x, y); ctx.rotate(-tilt); ctx.fillStyle = '#4a3550'; ctx.fillRect(-3, -54, 6, 44); ctx.fillStyle = '#d9d0b8'; ctx.fillRect(-1, -54, 3, 44); ctx.fillStyle = '#f0a020'; ctx.fillRect(-5, -16, 10, 5); ctx.fillStyle = '#ffe98a'; ctx.beginPath(); ctx.moveTo(-6, -11); ctx.lineTo(6, -11); ctx.lineTo(0, 4); ctx.fill(); ctx.restore(); }
+function bolt(a, b) { const pts = Array.from({ length: 10 }, (_, i) => { const u = i / 9, j = i && i < 9 ? (Math.random() - 0.5) * 24 : 0; return [mix(a[0], b[0], u) + j * 0.5, mix(a[1], b[1], u) - 8 + j]; }); line('rgba(255,220,90,.35)', 14, pts); line('#ffe36b', 6, pts); line('#fffbe6', 2.5, pts); }
+function storm(x, y, r) { oval(x, y + r, r * 0.8, r * 0.3, 'rgba(20,16,44,.35)'); oval(x, y, r * 1.35, r * 1.35, 'rgba(170,150,255,.25)'); oval(x, y, r, r, '#4b3f98'); oval(x - r * 0.2, y - r * 0.25, r * 0.6, r * 0.5, '#a99cff'); for (let i = 0; i < 3; i++) { const a = clock * 7 + i * 2.1; line('#fff6b0', 2, [[0, 0.3], [0.4, 0.8], [0, 1.3]].map(([o, k]) => [x + Math.cos(a + o) * r * k, y + Math.sin(a + o) * r * k])); } }
+
+// The floor: a dusky island and the open sky beside it, painted once
+const floor = document.createElement('canvas'); floor.width = W; floor.height = H;
+{ const g = floor.getContext('2d');
+  for (let y = 0; y < H; y += 4) for (let x = 0; x < W; x += 4) { const n = Math.random(), e = x - edge(y), path = Math.abs(y - 300 - Math.sin(x / 130) * 30) < 38; g.fillStyle = e > 34 ? (n > 0.992 ? '#8d84c4' : `rgb(${52 + y / 26},${48 + y / 40},${96 + y / 30})`) : e > 4 ? `rgb(${48 - e / 3 + n * 12},${40 - e / 3 + n * 10},${70 - e / 4 + n * 12})` : e > -5 ? '#9fb28f' : path ? `rgb(${104 + n * 8},${98 + n * 8},${116 + n * 8})` : n > 0.985 ? '#7f9a80' : `rgb(${66 + n * 7},${86 + n * 8},${80 + n * 6})`; g.fillRect(x, y, 4, 4); } }
+
+function pillar(p) { oval(p.x + 5, p.y + 2, 24, 11, 'rgba(20,16,44,.4)'); for (const [x, w, c] of [[-17, 34, '#8b86a6'], [-17, 10, '#bdb8d0'], [9, 8, '#676284']]) { ctx.fillStyle = c; ctx.fillRect(p.x + x, p.y - 54, w, 54); } for (let y = 12; y < 54; y += 14) { ctx.fillStyle = 'rgba(60,56,90,.5)'; ctx.fillRect(p.x - 17, p.y - y, 34, 2); } oval(p.x, p.y - 54, 20, 9, '#cfcbdc'); oval(p.x, p.y - 54, 13, 5, '#8b86a6'); }
+function monster(id, x, foot, size, pose = {}) {
+  if (!img[id].naturalWidth) return;
+  const sheet = img[id + '_walk'], fly = FLY.includes(id); if (sheet && sheet.naturalWidth) return walker(sheet, fly, x, foot, size, pose);
+  const step = Math.sin(clock * 9 + x), lift = fly ? 8 + Math.sin(clock * 5 + x) * 2 : 0, w = size * (pose.sx || 1 + step * 0.03), h = size * (pose.sy || 1 - step * 0.03);
+  if (!pose.air) oval(x, foot, size * 0.36, size * 0.12, 'rgba(12,10,30,.45)');
+  ctx.save(); ctx.globalAlpha = pose.alpha ?? 1; ctx.translate(x, foot - lift - h / 2); ctx.rotate(pose.tilt || 0); ctx.imageSmoothingEnabled = false; ctx.drawImage(img[id], -w / 2, -h / 2, w, h); ctx.restore();
+}
+function walker(sheet, fly, x, foot, size, pose) { // one frame of a walk sheet: walkers step with the distance walked, flyers always beat their wings
+  const frame = fly ? Math.floor(clock * 11 + x * 0.01) % 8 : pose.moving ? Math.floor(pose.walked / (size * 0.2)) % 8 : 0, big = size * 1.5, w = big * (pose.sx || 1), h = big * (pose.sy || 1);
+  oval(x, foot, size * 0.36, size * 0.12, 'rgba(12,10,30,.45)');
+  ctx.save(); ctx.translate(x, foot - (fly ? 8 : 0)); ctx.rotate(pose.tilt || 0); ctx.imageSmoothingEnabled = false; ctx.drawImage(sheet, frame * 48, (pose.row || 0) * 48, 48, 48, -w / 2, -h * 40 / 48, w, h); ctx.restore();
+}
+function drawFoe(f) {
+  const size = f.r * 3.4, foot = f.y + f.r * 1.15, ball = f.id + '_roll';
+  if (f.act === 'curl') f.t < 0.35 ? monster(f.id, f.x + Math.sin(clock * 70) * 1.5, foot, size, { sx: 1.15, sy: 0.82, row: f.row }) : monster(ball, f.x + Math.sin(clock * 70) * 1.5, foot, size, { sx: 1, sy: 1 });
+  else if (f.act === 'roll') { for (let i = 1; i < 6; i++) oval(f.x + (Math.random() - 0.5) * 26, foot + (Math.random() - 0.5) * 8, 5 - i * 0.6, 4 - i * 0.5, 'rgba(210,200,190,.5)'); monster(ball, f.x, foot, size, { sx: 1, sy: 1, tilt: f.spin }); }
+  else if (f.act === 'fall') monster(ball, f.x + f.t * 40, foot + f.t * f.t * 170, size * Math.max(0.1, 1 - f.t * 0.6), { sx: 1, sy: 1, tilt: f.spin, air: true, alpha: Math.max(0, 1 - f.t / 1.2) });
+  else monster(f.id, f.x, foot, size, { row: f.row, walked: f.walked, moving: f.act === 'walk' && f.moving, ...(f.act === 'dizzy' ? { row: 0, tilt: Math.sin(clock * 6) * 0.2 } : f.act === 'cast' && f.t < 0.6 ? { sx: 1.1, sy: 0.92 } : {}) });
+  if (f.act === 'dizzy') for (let i = 0; i < 3; i++) { const a = clock * 7 + i * TAU / 3; ctx.fillStyle = i ? '#ffe27a' : '#fff'; ctx.fillRect(f.x + Math.cos(a) * f.r * 1.1 - 2, foot - size - 2 + Math.sin(a) * 4, 4, 4); }
+}
+function drawWizard() {
+  if (!img.trainer_walk.naturalWidth) return;
+  const frame = wiz.moving ? Math.floor(wiz.walked / 16) % 8 : 2; ctx.imageSmoothingEnabled = false; oval(wiz.x, wiz.y + 20, 13, 4, 'rgba(12,10,30,.45)'); ctx.drawImage(img.trainer_walk, frame * 48, wiz.row * 48, 48, 48, wiz.x - 24, wiz.y - 24, 48, 48);
+}
+function draw() {
+  ctx.drawImage(floor, 0, 0);
+  if (show === 'line' || show === 'old') {
+    const [who, size] = show === 'old' ? [OLD, OLD_R] : [LINE, LINE_R], gap = (W - 20) / who.length, big = show === 'old' ? 112 : 144;
+    ctx.fillStyle = '#12122acc'; ctx.fillRect(0, 0, W, 214); ctx.textAlign = 'center'; ctx.font = '14px system-ui';
+    const row = [0, 1, 2, 3][Math.floor(clock / 1.8) % 4]; // the big ones turn: front, right, back, left
+    who.forEach((id, i) => { const x = 10 + gap * (i + 0.5), sheet = img[id + '_walk']; ctx.imageSmoothingEnabled = false; if (sheet.naturalWidth) ctx.drawImage(sheet, Math.floor(clock * 9) % 8 * 48, row * 48, 48, 48, x - big / 2, 164 - big, big, big); ctx.fillStyle = '#e6e4f2'; ctx.font = `${show === 'old' ? 12 : 14}px system-ui`; ctx.fillText(id[0].toUpperCase() + id.slice(1), x, 184); });
+    // the parade: everyone walks round the island at real size, the wizard in front
+    const A = 800, B = 190, all = 2 * (A + B), parade = ['wizard', ...who].map((id, i) => { let d = (clock * 75 + (who.length - i) * all / (who.length + 1)) % all; const walked = clock * 75; if (d < A) return { id, i, x: 60 + d, y: 310, row: 1, walked }; d -= A; if (d < B) return { id, i, x: 60 + A, y: 310 + d, row: 0, walked }; d -= B; if (d < A) return { id, i, x: 60 + A - d, y: 310 + B, row: 3, walked }; return { id, i, x: 60, y: 310 + B - (d - A), row: 2, walked }; });
+    for (const m of parade.sort((a, b) => a.y - b.y)) if (m.i) monster(m.id, m.x, m.y, size[m.i - 1] * 3.4, { row: m.row, walked: m.walked, moving: true }); else { Object.assign(wiz, { x: m.x, y: m.y - 20, row: m.row, walked: m.walked, moving: true }); drawWizard(); }
+    if (show === 'line') ['tumblit_roll', 'rumblor_roll'].forEach((id, i) => { monster(id, 420 + i * 90, 400, LINE_R[i] * 3.4, { sx: 1, sy: 1, tilt: clock * 5 }); });
+    ctx.fillStyle = '#e6e4f2'; if (show === 'line') ctx.fillText('rolling', 465, 432); return;
+  }
+  for (const o of things) if (o.low) o.draw(o);
+  const standing = [...PILLARS.map(p => ({ y: p.y, d: () => pillar(p) })), { y: foe.y + foe.r, d: () => drawFoe(foe) }, { y: wiz.y + 20, d: drawWizard }]; standing.sort((a, b) => a.y - b.y).forEach(s => s.d());
+  for (const o of things) if (!o.low) o.draw(o);
+  if (hurt) { ctx.fillStyle = `rgba(255,30,20,${hurt * 0.6})`; ctx.fillRect(0, 0, W, H); }
+}
+let last = 0; function loop(t) { requestAnimationFrame(loop); const dt = Math.min(0.05, (t - last) / 1000); last = t; if (show !== 'line' && show !== 'old') update(dt); else clock += dt; draw(); }
+reset(); requestAnimationFrame(loop);
+</script></html>
