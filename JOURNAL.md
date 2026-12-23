@@ -2,6 +2,66 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-24: Gravewing, the boss of the Air (part 3)
+
+- **What:** the Air's giant is now Gravewing, a dark winged boss that flies over the open sky (`BOSSES` `index.html:1279`).
+  - **Twin Fists:** a blow on one side, one on the other, then a breath that spreads. Behind it you are safe (`:1382`, `:1389`).
+  - **Dark Sun:** a black ball follows you and pulls you in, then stops and bursts (`:1400`, `:1404`).
+  - **Falling Sky** (after half its health): it flies off, rocks fall in three waves, then it lands where you stood. You can't hurt it while it is away (`gone` `:1379`, `:1410`).
+  - In stage 3 its shadow already glides by (`bigWings` `:3177`).
+- **Pictures:** made by `node tools/make_air_boss.js`; see `sprites/boss/gravewing_review.html`.
+- **From the code review:** the fists came exactly 0.5 s apart, as long as you are safe after a hit, so the second one hit or missed by luck. Now 0.55 s. The bot also walked to the empty spot while the boss was in the sky (`tools/sim.js:293`).
+- **Meteors, limited (your choice):** one cast hits the same enemy at most 4 times (`METEOR_MOST` `:197`). Before, all 14 fell on a boss that was alone, and Gravewing died in 2 s.
+- **Result with the old air push:** in 100 whole runs, 35 reached the Air and 22 of those won (63%; the goal is 55 to 75%). The middle Gravewing fight took 37 s (goal 30 to 60 s).
+- **Good to know:** one of the 23 fights still took only 2 s. All its damage was fire, which does double damage to air: 4 meteors took more than half of the boss's health, fireballs and normal shots the rest. And the boss rarely wins: 12 of the 13 deaths in the Air were in stage 3.
+- **Air upgrade, gentler (your steps):** 10, 15, 20, 25, 30% more push instead of 20% per level (`ORB` `index.html:233`). Ice Shot and Firestorm have no push of their own and now follow the same steps (my call). The weaker push made the game harder: the bot won 11 of 100 runs instead of 22.
+- **Set right again (my call):** the Air's normal monsters now have 5 times the health instead of 6 (`tough` `index.html:257`). 100 whole runs: 30 reached the Air and 17 of those won (57%); the middle Gravewing fight took 33 s. With 4.5 times it was 70%, but the fight only 24 s.
+- **Skills:** `create-game-assets` and `stylized-3d-vfx` (the look), `superpowers:test-driven-development` (tests first), `game-dev-lessons` (two new lessons), `verify` (games and pictures); a sub-agent reviewed the code.
+
+## 2026-12-24: Testing takes less time, with the same tests
+
+- **What:** a full round took 168 s instead of 268 s, with the same 5 games and every test still there.
+  - **One command:** `node tools/test_all.js` runs the games, the arena tests and the combat tests, with at most 6 busy processes.
+  - **No double games:** the stop hook skips the 5 games if they already passed on exactly the same code (`tools/code_state.js`, `tools/sim.js:425`, `.claude/hooks/stop-checks.js:63`).
+  - **Combat tests:** 4 processes instead of 2, and the 65-second drawing test is now 4 tests, one per stage (`tools/combat_tests.js:1579`).
+- **Stricter than before:** the hook now also notices changes in `maps/` and `fx3d.js`. It used to miss them.
+- **Checked:** broken on purpose (a map, a drawing, a crashing or silent test part): each one was caught. All 384 scenes are still drawn.
+- **Left out:** loading the game faster in the bot games. It saved only 13 s and was less like the real browser.
+- **Skills:** `game-dev-lessons` (before changing the tests).
+
+## 2026-12-23: The Air has its own monsters (part 2)
+
+- **What:** the Air's new monsters fight now (`AIR_MONSTERS` `index.html:1659`).
+  - **Tumblit** (stage 1) curls up, shows its path and rolls; it bounces off pillars (`:1244`).
+  - **Galewyrm** (stage 2) sends two whirlwinds that cross where you stood (`:1245`).
+  - **Voltusk** (stage 3) throws spears, then lightning jumps between them (`:1246`).
+  - **Skyrend** (mini-boss) drops a storm ball, then four arms of lightning (`:1247`).
+  - Each attack is worked out once, when its warning starts (`PLAN` `:1384`), so the warning and the hit always match. What they throw: rules `:1457`, drawing `:2987`.
+- **Made fairer after test games:** whirlwinds did 57% of all damage. Now at most 2 pairs are under way at once (`:1304`), a pair hits once, for 0.6 instead of 0.8, and Air monsters have 6 times the health instead of 7 (`:255`).
+- **From the code review:** a push could bend a roll's path just before it started. It is now fixed for the last 0.3 s (`:1612`).
+- **The test bot** knows the new dangers (`dodge` in `tools/sim.js`).
+- **Result:** in 100 whole runs, 35 reached the Air and 24 of those won (69%; the goal is 55 to 75%).
+- **Not yet:** the boss is still the giant. Gravewing is part 3; you see its art first.
+- **Skills:** `superpowers:test-driven-development` (tests first), `game-dev-lessons` (damage by source before changing numbers), `verify` (games and pictures); a sub-agent reviewed the code.
+
+## 2026-12-23: The older monsters walk like the wizard
+
+- **What:** all 15 older monsters have a walk sheet: 4 directions, 8 steps each (`tools/make_walks.js`), and the game uses them.
+  - **Turning:** they face where they walk, and you while they aim, attack or back away (`walkTurn` `index.html:779`). On a slanted way they keep their direction, so they don't flicker.
+  - **Steps:** the frame goes by how far they walked, so feet don't slide (`:1760`). Wings and jellyfish arms keep moving on the spot (`floats` `:3008`).
+  - **Drawing:** `drawMonster` (`:3001`) cuts the frame out for the body, the white flash, the red warning, dying and falling.
+- **Why:** you liked how the new Air monsters move and wanted the same for the old ones. Only looks changed: the same 5 test games end exactly as before.
+- **See it:** just play, or open `sprites/air_monsters_review.html` and press "Older monsters".
+- **Skills:** `create-game-assets` (drawings), `superpowers:test-driven-development` (tests first), `game-dev-lessons`, `verify` (5 games and pictures).
+
+## 2026-12-23: Art for the Air's monsters (draft, for your review)
+
+- **What:** pictures for Tumblit, Galewyrm and Voltusk with their evolved forms, the mini-boss Skyrend, and two rolled-up balls for the roll (`tools/make_monsters.js`). Nothing in the game uses them yet.
+- **Walking:** they now move like your wizard: 4 directions with 8 steps each (`sprites/<name>_walk.png`, made by `tools/make_walks.js`). Tumblit and Voltusk step with their legs; Galewyrm beats its wings and Skyrend's storm swirls. You asked for this: one picture that wobbles doesn't look like walking.
+- **See it:** open `sprites/air_monsters_review.html`. The line-up shows them turning and walking behind the wizard at game size; the other buttons show each attack against a wizard that follows your mouse.
+- **Why:** you look at the art first, then the fights are built.
+- **Skills:** `create-game-assets` (new art, checked at real play size on the Air's ground), `game-dev-lessons` (your correction added as a new row).
+
 ## 2026-12-23: The Air, part 1: floating islands and wind
 
 - **What** (`index.html`, map in `maps/cloud.js`): after Tidemaw the run goes on to a third map (`RUN` `:806`).

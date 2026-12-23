@@ -1,6 +1,6 @@
 // Combat tests that need a running game: node tools/combat_tests.js  (exit code 1 if any fail)
 // Only some of them: node tools/combat_tests.js shark
-const PARTS = 2; // without a name it starts itself this many times, each with its share of the tests
+const PARTS = +process.env.PARTS || 4; // without a name it starts itself this many times, each with its share of the tests
 if (!process.argv[2] && !process.env.PART) {
   const CLAIMS = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'tests-')); // a test is taken by whoever makes its folder in here first, so no part sits idle
   const part = i => new Promise(done => {
@@ -284,7 +284,7 @@ test("a Thornwarden's warning also shows how far its ring will run; a Sproutle's
   return got === '70,180,true' ? '' : `widest circles: ${got}`;
 });
 test('every monster attack can be drawn from start to end, and so can your death', () => {
-  for (const id of ['emberkit', 'drizzlet', 'gustling', 'sproutle', 'blazefang', 'torrentail', 'galeraptor', 'thornwarden', 'skimpup', 'breakrunner', 'lumibell', 'stormbell', 'reefling', 'reefbrute', 'gloamlure']) for (const mini of [false, true]) {
+  for (const id of ['emberkit', 'drizzlet', 'gustling', 'sproutle', 'blazefang', 'torrentail', 'galeraptor', 'thornwarden', 'skimpup', 'breakrunner', 'lumibell', 'stormbell', 'reefling', 'reefbrute', 'gloamlure', 'tumblit', 'rumblor', 'galewyrm', 'stormwyrm', 'voltusk', 'thundertusk', 'skyrend']) for (const mini of [false, true]) {
     const { game, t, p, e } = duel(60, 0, id); strictScreen(t); e.mini = mini; let attacked = false;
     try {
       for (let i = 0; i < 240; i++) { game.step(1); t.ev('draw')(); if (e.mode === 'rest') attacked = true; }
@@ -329,7 +329,7 @@ test('the trail burns you if you stand in it, not if you dash over it', () => {
   return '';
 });
 test('the giant boss leaves no trail', () => {
-  const { game, t, all } = duel(300, 0, 'blazefang'); all[0].x += 5000; const b = t.ev("spawnEnemy('blazefang', true)"), p = game.peek().player;
+  const { game, t, all } = duel(300, 0, 'blazefang', [], 'mountain'); all[0].x += 5000; const b = t.ev("spawnEnemy('blazefang', true)"), p = game.peek().player;
   b.x = p.x + 250; b.y = p.y; wind(b, 'leap', 0.05); until(game, () => b.mode === 'rest'); return fires(game).length ? 'it did' : '';
 });
 // ---- Cindermane, the Volcano boss: three skills you learn to read ----
@@ -342,10 +342,10 @@ function cinder(dx, dy) {
 test('the Volcano boss is called Cindermane; the other maps keep their giant', () => {
   const v = load(); v.game.seed(1); v.game.start('emberkit', 'volcano'); v.game.skipToWave(4);
   const said = v.t.ev('banner.text'); if (!said.includes('Cindermane') || said.includes('Blazefang')) return `Volcano banner: ${said}`;
-  const c = load(OPEN_SKY); c.game.seed(1); c.game.start('emberkit', 'cloud'); c.game.skipToWave(5);
-  if (c.t.ev('bossRow(boss)') !== undefined) return 'the Cloud giant has a boss row';
-  if (!c.t.ev('banner.text').includes('A giant')) return `Cloud banner: ${c.t.ev('banner.text')}`;
-  return c.t.ev('attackRow(boss) === BOSS_LUNGE') ? '' : 'the Cloud giant lost its charge';
+  const c = load(OPEN_SKY); c.game.seed(1); c.game.start('emberkit', 'mountain'); c.game.skipToWave(5);
+  if (c.t.ev('bossRow(boss)') !== undefined) return 'the Mountain giant has a boss row';
+  if (!c.t.ev('banner.text').includes('A giant')) return `Mountain banner: ${c.t.ev('banner.text')}`;
+  return c.t.ev('attackRow(boss) === BOSS_LUNGE') ? '' : 'the Mountain giant lost its charge';
 });
 test('Cindermane never uses the same skill twice in a row, and no Cinder Quake above half health', () => {
   const { game, t, p, e } = cinder(120, 0), seen = [];
@@ -950,7 +950,7 @@ function seaScreen(t, w = 1280, h = 720) {
   t.ev(`{ const whole = n => Number.isInteger(n) && n > 0; ctx.createLinearGradient = () => ({ addColorStop() {} }); ctx.measureText = () => ({ width: 50 });
     ctx.createImageData = (w, h) => { if (!whole(w) || !whole(h)) throw new Error('an image of ' + w + ' x ' + h); return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; };
     ctx.drawImage = pic => { if (!pic) throw new Error('drew a picture that is missing'); if ('c' in pic) throw new Error('drew the box round a picture, not its .c'); if ('width' in pic && !(pic.width > 0 && pic.height > 0)) throw new Error('drew an empty picture'); };
-    SPRITES.trainer_walk = { width: 384, height: 192 }; for (const id in SPECIES) SPRITES[id] = { width: 32, height: 32, id }; }`);
+    SPRITES.trainer_walk = { width: 384, height: 192 }; for (const id in SPECIES) { SPRITES[id] = { width: 32, height: 32, id }; SPRITES[id + '_walk'] = { width: 384, height: 192, id }; } }`);
 }
 test('the beach can be drawn', () => {
   for (const stage of [1, 2, 3, 4]) {
@@ -983,7 +983,7 @@ test('drawing the Sea does not touch the seed', () => {
 });
 test('the water hides your legs and those of a monster, but planks do not', () => {
   const b = beach(1, 'you'), { t, p } = b; seaScreen(t); const m = b.monster('emberkit', 80, 0);
-  t.ev('globalThis.__cut = {}; ctx.drawImage = (pic, ...n) => { const who = pic === SPRITES.trainer_walk ? "you" : pic === SPRITES.emberkit ? "monster" : ""; if (who) __cut[who] = n.length === 8 ? n[3] / (who === "you" ? 48 : 32) : 1; }');
+  t.ev('globalThis.__cut = {}; ctx.drawImage = (pic, ...n) => { const who = pic === SPRITES.trainer_walk ? "you" : pic === SPRITES.emberkit_walk ? "monster" : ""; if (who) __cut[who] = n.length === 8 ? n[3] / 48 : 1; }');
   const seen = () => { t.ev('draw()'); return t.ev('({ ...__cut })'); }, wet = seen(); if (!(wet.you < 0.9 && wet.monster < 0.9)) return `in the water: you ${wet.you}, monster ${wet.monster}`;
   p.x = b.plank.x; p.y = b.plank.y; m.x = p.x + 5; m.y = p.y; const dry = seen(); return dry.you === 1 && dry.monster === 1 ? '' : `on planks: you ${dry.you}, monster ${dry.monster}`;
 });
@@ -1336,8 +1336,8 @@ test('at the Sea normal monsters hit as hard as at the Volcano, a boss and the o
   const all = [hit('sea', false), hit('volcano', false), hit('cloud', false), hit('sea', true), hit('volcano', true)].map(d => +d.toFixed(3)).join();
   return all === '14,14,10.4,35,35' ? '' : `hits for ${all}`;
 });
-test('Tidemaw has three times the health of other bosses (2 its own, 1.5 for the second map), and only Tidemaw', () => {
-  for (const [map, id, times] of [['sea', 'torrentail', 3], ['volcano', 'blazefang', 1], ['cloud', 'galeraptor', 1]]) {
+test('Tidemaw has three times the health of a plain boss (2 its own, 1.5 for the second map), Gravewing twice (without its map file: 3 times more with it)', () => {
+  for (const [map, id, times] of [['sea', 'torrentail', 3], ['volcano', 'blazefang', 1], ['cloud', 'galeraptor', 2]]) {
     const { t } = duel(300, 0, 'emberkit', [], map); if (!t.ev(`!!SPECIES['${id}']`)) return `no ${id}`;
     const e = t.spawnEnemy(id, true), plain = t.ev(`SPECIES['${id}'].hp * (1 + time / 90) * 10`);
     if (Math.abs(e.maxHp / plain - times) > 1e-6 || e.hp !== e.maxHp) return `${map}: ${(e.maxHp / plain).toFixed(2)} times the health`;
@@ -1576,15 +1576,15 @@ function airScreen(t) {
   seaScreen(t); t.ev(`{ const sound = (what, all) => { for (const n of all) if (typeof n === 'number' && !Number.isFinite(n)) throw new Error(what + ' with a number that is not finite'); };
     for (const what of ['translate', 'rotate', 'scale', 'fillRect', 'moveTo', 'lineTo', 'arc', 'ellipse', 'drawImage']) { const was = ctx[what]; ctx[what] = (...all) => { sound(what, all); return was(...all); }; } }`);
 }
-test('every moment in the Air can be drawn', () => {
+for (const stage of [1, 2, 3, 4]) test('every moment in the Air can be drawn, stage ' + stage, () => { // a test per stage, so they can run side by side
   const moments = {
     calm: '', warning: 'gust = { t: 1, a: 2, vx: 0, vy: 1 }', blowing: 'gust = { t: 3, a: 5, vx: 0, vy: 1 }',
     'bridges shaking': `bridges.forEach(b => { if (b.kind !== '=') { b.state = 'shake'; b.t = 1; } })`,
     'bridges falling': `bridges.forEach(b => { if (b.kind !== '=') { b.state = 'gone'; b.t = 0.6; } })`, 'bridges gone': `bridges.forEach(b => { if (b.kind !== '=') { b.state = 'gone'; b.t = 99; } })`,
     wobbling: 'player.wobble = 0.2', 'you falling': 'player.fall = 0.35', 'you nearly down': 'player.fall = 0.001', 'just landed': 'player.safe = 0.9',
-    'monsters falling': `fallers = [0, 0.5, 0.99].map((t, i) => ({ x: player.x + i * 30, y: player.y, r: 14, id: 'sproutle', t }))`, 'gate open': 'exit = arena.gates[0]',
+    'monsters falling': `fallers = [0, 0.5, 0.99].map((t, i) => ({ x: player.x + i * 30, y: player.y, r: 14, id: 'sproutle', row: i + 1, t }))`, 'gate open': 'exit = arena.gates[0]',
   };
-  for (const stage of [1, 2, 3, 4]) for (const [name, code] of Object.entries(moments)) {
+  for (const [name, code] of Object.entries(moments)) {
     const { t, p } = sky(800, 588, 860, 588, 'sproutle', stage); airScreen(t); t.ev(`time = ${stage * 3.7}; gust = null; ${code}`);
     for (const [w, h] of [[320, 400], [3840, 1080]]) for (const [x, y] of [[800, 588], [40, 40], [1560, 1050], [700, 300]]) {
       screenSize(t, w, h); p.x = x; p.y = y; try { t.ev('draw()'); } catch (e) { return `stage ${stage}, ${name}, ${w} x ${h}, you at ${x},${y}: ${e.message}`; }
@@ -1599,6 +1599,356 @@ test('the Air: the view glides to where you land', () => {
   return moved < 60 ? `the view only moved ${moved | 0}px: fix this test` : most > 14 ? `the view jumps ${most | 0}px in one frame` : '';
 });
 
+// ---- Monsters walk like you do: a sheet with 4 directions and 8 frames ----
+function walkers(s, sheet = true) { // stand-in pictures; returns what was drawn of the first monster since the last call: [picture, row, frame, height of the cut]
+  const { t } = s; seaScreen(t); if (!sheet) t.ev("for (const id in SPECIES) delete SPRITES[id + '_walk']");
+  t.ev(`globalThis.__seen = []; tinted = (name, color) => SPRITES[name] && { ...SPRITES[name], name, color }; for (const k in SPRITES) SPRITES[k].name = k;
+    ctx.drawImage = (pic, ...n) => { if (pic?.name && n.every(Number.isFinite)) __seen.push({ name: pic.name, color: pic.color, row: n.length === 8 ? n[1] / 48 : 0, frame: n.length === 8 ? n[0] / 48 : 0, cut: n.length === 8 ? n[3] : 0, box: n.slice(-4) }); }`);
+  return () => { t.ev('__seen.length = 0; draw()'); return t.ev('__seen').filter(q => q.name.startsWith(s.e.id)); };
+}
+test('every monster has a walk sheet of 4 directions and 8 frames', () => {
+  const { t } = load(); for (const id of t.ev('Object.keys(SPECIES)')) { const f = path.join(root, `sprites/${id}_walk.png`); if (!fs.existsSync(f)) return `${id} has none`; const b = fs.readFileSync(f), w = b.readUInt32BE(16), h = b.readUInt32BE(20); if (w !== 384 || h !== 192) return `${id}: ${w}x${h}`; }
+  return '';
+});
+test('a monster turns to where it walks, and steps by the distance it walked', () => {
+  for (const [dx, dy, row] of [[300, 0, 3], [-300, 0, 1], [0, 300, 2], [0, -300, 0]]) {
+    const s = duel(dx, dy, 'emberkit'), seen = walkers(s), frames = new Set(); s.e.lungeCd = 99;
+    for (let i = 0; i < 90; i++) { s.game.step(1); const [q] = seen(); if (q.name !== 'emberkit_walk') return `it draws ${q.name}`; if (i > 5 && q.row !== row) return `from ${dx},${dy} it shows row ${q.row}, not ${row}`; frames.add(q.frame); }
+    if (frames.size !== 8) return `only frames ${[...frames]}`;
+  }
+  const s = duel(300, 0, 'emberkit'), seen = walkers(s); s.e.lungeCd = 99; s.e.stunUntil = 1e9; s.game.step(10); const a = seen()[0].frame; s.game.step(60); const b = seen()[0].frame; return a === 0 && b === 0 ? '' : `stunned it shows frame ${a}, then ${b}`;
+});
+test('a monster on a slanted way does not flicker between two pictures', () => {
+  const s = duel(300, 300, 'emberkit'), seen = walkers(s); s.e.lungeCd = 99; let turns = 0, was = -1;
+  for (let i = 0; i < 120; i++) { s.e.x = s.p.x + 300 + (i % 2 ? 12 : -12); s.e.y = s.p.y + 300; s.game.step(1); const { row } = seen()[0]; if (was >= 0 && row !== was) turns++; was = row; }
+  return turns <= 1 ? '' : `it turned ${turns} times`;
+});
+test('a monster looks at you while it aims, keeps its distance and rests', () => {
+  for (const [id, dx, row] of [['emberkit', 90, 3], ['drizzlet', 90, 3], ['drizzlet', -90, 1], ['sproutle', -40, 1]]) {
+    const s = duel(dx, 0, id), seen = walkers(s), modes = new Set();
+    for (let i = 0; i < 240; i++) { s.game.step(1); const x = s.e.x - s.p.x; if (Math.abs(x) < 25 || Math.sign(x) !== Math.sign(dx)) break; modes.add(s.e.mode); const q = seen()[0]; if (q.row !== row) return `${id} from ${dx}: row ${q.row} during ${s.e.mode}`; }
+    if (!modes.has('windup')) return `${id} never aimed: fix this test`;
+  }
+  return '';
+});
+test('Gloamlure turns with its light', () => {
+  const s = duel(120, 0, 'gloamlure'), seen = walkers(s); let bad = '', n = 0;
+  for (let i = 0; i < 600 && !bad; i++) { s.game.step(1); if (s.e.mode !== 'lunge' || s.e.attack !== 'beam') continue; n++; const a = s.t.ev('beamAngle(enemies[0])'), { row } = seen()[0], x = Math.cos(a), y = Math.sin(a), off = [y, x, -y, -x][row]; if (off < 0.55) bad = `row ${row} while the light points to ${(a * 57.3).toFixed(0)} degrees`; }
+  return bad || (n ? '' : 'no light: fix this test');
+});
+test('a flyer beats its wings while it stands still', () => {
+  const s = duel(300, 0, 'galeraptor'), seen = walkers(s), frames = new Set(); s.e.stunUntil = 1e9;
+  for (let i = 0; i < 90; i++) { s.game.step(1); frames.add(seen()[0].frame); } return frames.size === 8 ? '' : `only frames ${[...frames]}`;
+});
+test('the white flash, the red warning and the dying shape use the frame you see', () => {
+  const s = duel(90, 0, 'emberkit'), seen = walkers(s); s.e.flash = 1; s.game.step(1); let q = seen(); if (q[0].color !== '#ffffff' || q[0].name !== 'emberkit_walk' || q[0].row !== 3) return 'flash: ' + JSON.stringify(q[0]);
+  s.e.flash = 0; until(s.game, () => s.e.mode === 'windup'); s.game.step(5); q = seen(); const red = q.find(o => o.color === '#ff2a10'); if (!red || red.row !== q[0].row || red.frame !== q[0].frame || String(red.box) !== String(q[0].box)) return 'warning: ' + JSON.stringify([q[0], red]);
+  s.t.ev('deathLook(enemies[0], { vx: 1, vy: 0 }); enemies = []'); q = seen(); if (q[0]?.name !== 'emberkit_walk' || q[0].row !== 3) return 'dying: ' + JSON.stringify(q[0]);
+  s.t.ev(`fallers.push({ x: player.x + 40, y: player.y, r: 9, id: 'emberkit', row: 1, t: 0.2 }); effects = []; drawFaller(fallers[0])`); q = s.t.ev('__seen').at(-1); return q.name === 'emberkit_walk' && q.row === 1 ? '' : 'falling: ' + JSON.stringify(q);
+});
+test('without its walk sheet a monster keeps its old picture, and its feet stay in the same place', () => {
+  const box = sheet => { const s = duel(90, 0, 'emberkit'), seen = walkers(s, sheet); s.e.stunUntil = 1e9; s.e.phase = 0; s.game.step(1); s.t.ev('time = 0'); const [q] = seen(); return q; }, old = box(false), now = box(true);
+  if (old.name !== 'emberkit' || now.name !== 'emberkit_walk') return `${old.name}, then ${now.name}`;
+  const foot = old.box[1] + old.box[3], feet = now.box[1] + now.box[3] * 40 / 48; return Math.abs(foot - feet) < 0.01 && Math.abs(now.box[2] / old.box[2] - 1.5) < 0.05 ? '' : `feet at ${foot}, now ${feet}`;
+});
+
+// ---------- The Air's own monsters: Tumblit, Galewyrm, Voltusk and Skyrend ----------
+// The skill starts now, and nothing else does: no second attack, and the monster's own touch does not count (it is put far away with `off`).
+function airCast(id, kind, dx = 200, dy = 0) {
+  const s = sky(800, 588, 800 + dx, 588 + dy, id); s.e.dmg = 100; s.t.ev('beginSkill')(s.e, kind); s.e.lungeCd = 1e9;
+  s.kinds = () => s.t.ev('hazards').map(h => h.kind); s.lost = () => Math.round(1e6 - s.p.hp); return s;
+}
+const turns = at => { let n = 0; for (let i = 2; i < at.length; i++) { const d = k => Math.atan2(at[k][1] - at[k - 1][1], at[k][0] - at[k - 1][0]); if (Math.abs(Math.sin((d(i) - d(i - 1)) / 2)) > 0.01) n++; } return n; };
+test('a Tumblit curls up, rolls along the path it shows, hits once and is dizzy', () => {
+  const s = sky(800, 588, 900, 588, 'tumblit'), { game, e, t } = s; e.dmg = 100;
+  if (until(game, () => e.mode === 'windup', 30) >= 30 || e.attack !== 'roll') return `it never curled up (${e.mode} ${e.attack})`;
+  const warned = until(game, () => e.mode !== 'windup'), at = e.plan.at; if (Math.abs(warned - 42) > 2) return `warning of ${warned} steps`;
+  let far = 0; const rolled = until(game, () => { far = Math.max(far, e.mode === 'lunge' ? Math.min(...at.map(q => Math.hypot(q[0] - e.x, q[1] - e.y))) : 0); return e.mode !== 'lunge'; });
+  if (far > 2.1) return `${far}px beside its path`;
+  if (Math.abs(rolled / 60 - e.plan.len / t.ev('ATTACKS.roll.pace')) > 0.05) return `rolled ${rolled} steps for ${e.plan.len}px`;
+  if (!e.dizzy || e.mode !== 'rest') return `after the roll: ${e.mode}, dizzy ${e.dizzy}`;
+  const lost = Math.round(1e6 - s.p.hp); if (lost !== 100) return `hurt for ${lost}`;
+  const rest = until(game, () => e.mode === 'chase'); return Math.abs(rest - 72) > 3 ? `dizzy for ${rest} steps` : '';
+});
+test('a roll bounces off a pillar, once (evolved: twice), and its path never goes through one', () => {
+  const most = {};
+  for (const id of ['tumblit', 'rumblor']) {
+    const { t, e } = sky(800, 588, 860, 588, id), path = t.ev('rollPath'), r = Math.min(e.r, t.ev('SLIM')) - 1, solid = t.ev(`(x, y) => touchesSolid(arena, x, y, ${r})`); most[id] = 0;
+    for (let y = 60; y < t.ev('arena.h'); y += 37) for (let x = 60; x < t.ev('arena.w'); x += 41) {
+      e.x = x; e.y = y; t.ev('pushOutOfSolid')(t.ev('arena'), e, 14); if (t.ev('overSky')(e) || solid(e.x, e.y)) continue;
+      for (let k = 0; k < 8; k++) {
+        e.lungeAng = k * 0.8; const { at, len } = path(e); most[id] = Math.max(most[id], turns(at));
+        if (!(len >= 0 && len <= 800) || at.some(q => solid(q[0], q[1]))) return `${id} at ${x},${y} going ${e.lungeAng}: ${len}px, through a pillar`;
+        if (at.slice(0, -1).some(q => t.ev('overSky')({ x: q[0], y: q[1] }))) return `${id} at ${x},${y}: rolls on over the sky`;
+      }
+    }
+  }
+  return most.tumblit !== 1 || most.rumblor !== 2 ? `most bounces: ${JSON.stringify(most)}` : '';
+});
+test('a Tumblit whose path ends over the sky rolls off, and pays', () => {
+  const s = airCast('tumblit', 'roll', 60), { e, t, game } = s, drops = t.ev('airLog.drops');
+  let a = 0; while (a < 6.3) { e.lungeAng = a; if (t.ev('rollPath')(e).fell) break; a += 0.05; } if (a >= 6.3) return 'no way off from here';
+  until(game, () => e.hp <= 0, 200); return e.hp > 0 || t.ev('airLog.drops') !== drops + 1 ? `hp ${e.hp}, mode ${e.mode}` : '';
+});
+test('a Tumblit pushed during its warning starts its roll where it stands', () => {
+  const { e, game } = airCast('tumblit', 'roll', 100); game.step(20); e.x += 12; e.y += 12; let jump = 0, x = e.x, y = e.y;
+  for (let i = 0; i < 60; i++) { game.step(1); jump = Math.max(jump, Math.hypot(e.x - x, e.y - y)); x = e.x; y = e.y; }
+  return e.mode !== 'lunge' || jump > 330 / 60 + 1.5 ? `${e.mode}, moved ${jump}px in one step` : '';
+});
+test('in the last 0.3 s of its warning a roll no longer changes: a push then moves neither the path nor the Tumblit', () => {
+  const { e, game } = airCast('rumblor', 'roll', 100); until(game, () => e.modeLeft <= 0.25); const shown = JSON.stringify(e.plan.at), x = e.x, y = e.y;
+  e.y += 9; e.kx = 300; until(game, () => e.mode !== 'windup');
+  return JSON.stringify(e.plan.at) !== shown ? 'the path changed' : Math.hypot(e.x - x, e.y - y) > 12 ? `it stands ${Math.hypot(e.x - x, e.y - y) | 0}px off` : '';
+});
+test('a Galewyrm sends two whirlwinds along the paths it shows; they cross where you stood', () => {
+  const s = airCast('galewyrm', 'twin', 180), { e, game, t, p } = s, paths = e.plan.paths, warned = until(game, () => s.kinds().length);
+  if (Math.abs(warned - 48) > 2 || s.kinds().join() !== 'whirl,whirl') return `after ${warned} steps: ${s.kinds()}`;
+  let near = [1e9, 1e9], off = 0; const ws = [...t.ev('hazards')];
+  until(game, () => { ws.forEach((h, i) => { near[i] = Math.min(near[i], Math.hypot(h.x - 800, h.y - 588)); off = Math.max(off, Math.min(...paths[i].map(q => Math.hypot(q[0] - h.x, q[1] - h.y)))); }); return !s.kinds().length; });
+  if (Math.max(...near) > 8 || off > 16) return `passed you at ${near}, ${off}px beside the path`;
+  return Math.abs(s.lost() - 60) > 1 ? `standing still cost ${s.lost()}, not one hit of 60` : ''; // one hit per pair
+});
+test('however many Galewyrms there are, only a few pairs of whirlwinds are under way at once', () => {
+  const { game, t, e } = sky(800, 588, 980, 588, 'galewyrm'), most = game.ATTACKS.twin.most, all = [e]; let top = 0;
+  for (let i = 1; i < 10; i++) { const o = t.spawnEnemy('galewyrm'), a = i * Math.PI / 5; o.x = 800 + Math.cos(a) * 190; o.y = 588 + Math.sin(a) * 190; o.hp = o.maxHp = 1e6; o.lungeCd = 0; o.mini = o.boss = false; all.push(o); }
+  for (let i = 0; i < 600; i++) { game.step(1); top = Math.max(top, t.enemies().filter(o => o.mode === 'windup').length + t.ev('hazards').filter(h => h.kind === 'whirl').length / 2); }
+  return top === most ? '' : `${top} pairs at once, ${most} allowed`;
+});
+test('a Stormwyrm sends a second pair, aimed again, 0.6 s after the first', () => {
+  const s = airCast('stormwyrm', 'twin', 180), { e, game, p } = s; until(game, () => s.kinds().length); p.y += 50;
+  if (e.mode !== 'windup' || e.plan.paths[0][20][1] !== 588) return `no second warning (${e.mode})`;
+  const n = until(game, () => s.kinds().length > 2); if (Math.abs(n - 36) > 2) return `second pair after ${n} steps`;
+  game.step(60); return e.mode === 'windup' ? 'a third pair' : '';
+});
+test('a Voltusk throws two spears beside you, then lightning runs between them', () => {
+  const s = airCast('voltusk', 'spears', 180), { e, game, t } = s, spots = e.plan.spots;
+  if (spots.length !== 2 || spots.some(o => Math.abs(Math.hypot(o.x - 800, o.y - 588) - 95) > 1)) return `spears at ${JSON.stringify(spots)}`;
+  const warned = until(game, () => s.kinds().length); if (Math.abs(warned - 42) > 2 || s.kinds()[0] !== 'bolt') return `after ${warned} steps: ${s.kinds()}`;
+  if (s.lost()) return 'the spears themselves hit you 95px away'; const glow = until(game, () => s.lost()); if (Math.abs(glow - 48) > 2) return `struck after ${glow} steps of glowing`;
+  until(game, () => !s.kinds().length); return s.lost() !== 110 ? `cost ${s.lost()}` : '';
+});
+test('stepping off the line between the spears is safe; standing on a spear is not', () => {
+  const s = airCast('voltusk', 'spears', 180); s.game.step(50); s.p.x += 50; s.game.step(100); if (s.lost()) return `50px beside the line cost ${s.lost()}`;
+  const o = airCast('voltusk', 'spears', 180); Object.assign(o.p, { x: o.e.plan.spots[0].x, y: o.e.plan.spots[0].y }); o.game.step(44); return o.lost() !== 70 ? `under a spear: ${o.lost()}` : '';
+});
+test('a Thundertusk throws three spears, with lightning along all three sides', () => {
+  const s = airCast('thundertusk', 'spears', 180), spots = s.e.plan.spots; if (spots.length !== 3) return `${spots.length} spears`;
+  for (const [i, k] of [[0, 1], [1, 2], [2, 0]]) {
+    const o = airCast('thundertusk', 'spears', 180), q = o.e.plan.spots; o.game.step(50); o.p.x = (q[i].x + q[k].x) / 2; o.p.y = (q[i].y + q[k].y) / 2; o.game.step(50); o.p.fall = 0; until(o.game, () => !o.kinds().length);
+    if (o.lost() !== 110) return `side ${i}-${k}: ${o.lost()}`;
+  }
+});
+test('spears always land on ground, never in a pillar', () => {
+  for (const stage of [1, 3]) {
+    const { t, p, e, over } = sky(800, 588, 860, 588, 'thundertusk', stage), bad = t.ev('o => !groundAt(o.x, o.y) || touchesSolid(arena, o.x, o.y, 12)');
+    for (let y = 60; y < t.ev('arena.h'); y += 43) for (let x = 60; x < t.ev('arena.w'); x += 47) {
+      p.x = x; p.y = y; if (over(p)) continue; e.x = x + 100; e.y = y; const got = t.ev('spearSpots')(e).find(bad); if (got) return `stage ${stage}, you at ${x},${y}: a spear at ${got.x | 0},${got.y | 0}`;
+    }
+  }
+});
+test('Skyrend throws a ball of storm at where you stood; four storms run out from it', () => {
+  const s = airCast('skyrend', 'storm', 200), { e, game, t } = s, m = e.plan; if (m.x !== 800 || m.y !== 588 || ![0, Math.PI / 4].includes(m.turn)) return `mark ${JSON.stringify(m)}`;
+  const n = until(game, () => s.lost()); if (Math.abs(n - 114) > 3) return `it came down after ${n} steps`;
+  if (s.lost() !== 100 || !s.kinds().includes('arms')) return `cost ${s.lost()}, left: ${s.kinds()}`;
+  const ran = until(game, () => !s.kinds().length); return Math.abs(ran - 54) > 3 || s.lost() > 200 ? `storms for ${ran} steps, cost ${s.lost()}` : '';
+});
+test('between the four storms you are safe, in their way they hit once', () => {
+  for (const [turn, want] of [[Math.PI / 4, 0], [0, 100]]) {
+    const s = airCast('skyrend', 'storm', 200), a = s.e.plan.turn + turn; s.p.x += Math.cos(a) * 110; s.p.y += Math.sin(a) * 110;
+    s.e.x = 300; until(s.game, () => { s.p.fall = 0; return s.kinds().includes('arms'); }); s.game.step(56); if (s.lost() !== want) return `turned ${turn}: ${s.lost()}`;
+  }
+});
+test("the Air monsters' attacks survive an opening gate and an endless map", () => {
+  for (const [id, kind] of [['rumblor', 'roll'], ['stormwyrm', 'twin'], ['thundertusk', 'spears'], ['skyrend', 'storm']]) {
+    for (const wait of [10, 60, 130]) { const s = airCast(id, kind, 150); s.game.step(wait); s.t.ev('openExit()'); s.game.step(300); if (!Number.isFinite(s.e.x + s.p.hp)) return `${id}: ${s.e.x} ${s.p.hp}`; }
+    const d = duel(120, 0, id), e = d.t.enemies()[0]; let seen = false; for (let i = 0; i < 400; i++) { d.game.step(1); if (e.attack === kind && e.mode === 'windup') seen = true; }
+    if (!seen || !Number.isFinite(e.x)) return `${id} on an endless map: attacked ${seen}, x ${e.x}`;
+  }
+});
+test('what the Air monsters throw can be drawn through its whole life, also with a wall of them and in slow motion', () => {
+  const seen = new Set();
+  for (const [id, kind] of [['rumblor', 'roll'], ['stormwyrm', 'twin'], ['thundertusk', 'spears'], ['skyrend', 'storm']]) for (const dt of [1 / 60, 1 / 600, 0.05]) {
+    const { t, p, e } = airCast(id, kind); airScreen(t); p.invuln = 1e9;
+    try { for (let i = 0; i < Math.min(700, 5 / dt); i++) { t.ev('update')(dt); t.ev('draw')(); for (const h of t.ev('hazards')) seen.add(h.kind); if (e.mode === 'lunge') seen.add('roll'); } }
+    catch (err) { return `${id} at ${dt}: ${err.message}`; }
+  }
+  const none = ['whirl', 'bolt', 'ball', 'arms', 'roll'].filter(k => !seen.has(k));
+  return none.length ? `never drawn: ${none}` : '';
+});
+// ---------- Gravewing, the Air's boss (the real Air map) ----------
+function wing(dx, dy = 0, px = 800, py = 588) {
+  const s = sky(px, py, 0, 0, 'sproutle', 4), { t, p } = s; t.enemies().length = 0;
+  const e = t.spawnEnemy('galeraptor', true); e.x = px + dx; e.y = py + dy; e.hp = e.maxHp = 1e6; e.lungeCd = 99;
+  t.ev('boss = enemies[0]; hazards.length = 0'); s.e = e; return s;
+}
+const strike = (kind, dx, dy = 0) => { const s = wing(dx, dy); s.e.raged = kind === 'sky'; s.t.ev(`beginSkill(enemies[0], '${kind}')`); return s; }; // this skill's warning has just begun
+const leave = s => { s.e.x = s.p.x + 2000; }; // far off, so that only the skill is counted, not its touch afterwards
+const slowly = (s, by = 0.4) => () => { s.e.slowUntil = 1e9; s.e.slowBy = by; }; // as if your water orbs hit it all the time
+test('the Air boss is Gravewing, with its own three skills', () => {
+  const { game, t } = load(mapFiles); game.seed(1); game.start('emberkit', 'cloud'); game.skipToWave(4);
+  const said = t.ev('banner.text'), b = t.ev('boss'); if (!said.includes('Gravewing') || said.includes('Galeraptor')) return `banner: ${said}`;
+  if (b.id !== 'galeraptor') return `it is a ${b.id}`;
+  return t.ev('Object.keys(bossRow(boss)?.skills || {}).join()') === 'fists,sun,sky' ? '' : 'other skills';
+});
+test('Gravewing never uses the same skill twice in a row, and Falling Sky only after half health', () => {
+  for (const raged of [false, true]) {
+    const { game, t, p, e } = wing(150), seen = []; e.raged = raged; e.lungeCd = 0;
+    while (seen.length < 60) { if (until(game, () => e.mode === 'windup', 600) >= 600) return `no skill after ${seen.length}`; seen.push(e.attack); t.ev('hazards.length = 0'); Object.assign(e, { mode: 'chase', modeLeft: 0, lungeCd: 0, x: p.x + 150, y: p.y }); }
+    if (seen.some((k, i) => k === seen[i - 1])) return 'the same skill twice: ' + seen.join(' ');
+    for (const k of ['fists', 'sun', 'sky']) { const n = seen.filter(x => x === k).length; if (k === 'sky' && !raged ? n : n < 10) return `${raged ? 'after' : 'before'} half health: ${k} ${n} of 60`; }
+  }
+  return '';
+});
+test('Gravewing flies straight at you, over gaps and pillars, and starts a skill with a pillar between you', () => {
+  const grid = load(mapFiles).t.ev('ARENAS.cloud.grid'), rocks = []; grid.forEach((row, r) => [...row].forEach((c, k) => { if (c === 'R') rocks.push([k * 32 + 16, r * 32 + 16]); }));
+  if (rocks.length < 4) return 'no pillars on the map?';
+  for (const [x, y] of rocks.slice(0, 12)) {
+    const { game, p, e } = wing(0); Object.assign(e, { x: x + 90, y }); const from = e.x; Object.assign(p, { x: x - 90, y });
+    for (let i = 0; i < 90; i++) { Object.assign(p, { x: x - 90, y, fall: 0, wobble: 0 }); game.step(1); }
+    if (Math.abs(e.y - y) > 2 || from - e.x < 60) return `beside the pillar at ${x},${y} it went ${(from - e.x).toFixed(0)} px and ${(e.y - y).toFixed(0)} px aside`;
+    Object.assign(e, { x: x + 90, y, lungeCd: 0, mode: 'chase' }); game.step(2); if (e.mode !== 'windup') return `behind the pillar at ${x},${y} it does not attack: ${e.mode}`;
+  }
+  return '';
+});
+test('Gravewing roars at half health and then waits a quarter less between skills', () => {
+  const s = wing(250); s.e.lungeCd = 0; halfHealth(s.e); s.game.step(1); if (s.e.mode !== 'roar' || !s.e.raged) return `at half health: ${s.e.mode}`;
+  return s.t.ev('BOSSES.cloud.rage') === 0.75 ? '' : 'its pauses';
+});
+test('Twin Fists: a circle on one side, one on the other, then a big one straight ahead, each where it says', () => {
+  const s = strike('fists', 150), { game, p, e } = s, seen = []; let was = null, x0 = e.x;
+  for (let i = 0; i < 60 * 3.2 && e.mode !== 'rest'; i++) { if (e.blow && e.blow !== was) { was = e.blow; const a = Math.atan2(p.y - e.y, p.x - e.x); seen.push({ t: i / 60, r: was.r, side: (was.x - e.x) * -Math.sin(a) + (was.y - e.y) * Math.cos(a), from: e.x }); } p.x = e.x - 150 - 0; p.hurtCd = 9; game.step(1); }
+  if (seen.length !== 3) return `${seen.length} circles`;
+  const [a, b, c] = seen; if (a.r !== 68 || b.r !== 68 || c.r !== 165) return `sizes ${a.r} ${b.r} ${c.r}`;
+  if (Math.abs(b.t - 0.7) > 0.05 || Math.abs(c.t - 1.25) > 0.05) return `at ${a.t.toFixed(2)} ${b.t.toFixed(2)} ${c.t.toFixed(2)}`;
+  if (Math.abs(Math.abs(a.side) - 48) > 3 || Math.abs(a.side + b.side) > 6 || Math.abs(c.side) > 3) return `sides ${a.side.toFixed(0)} ${b.side.toFixed(0)} ${c.side.toFixed(0)}`;
+  const gone = x0 - e.x; return Math.abs(gone - 100) < 8 ? '' : `it came ${gone.toFixed(0)} px forward, not 100`;
+});
+test('Twin Fists hits only inside the circle you see, and at most twice, also when it is slowed', () => {
+  for (const slow of [false, true]) {
+    const s = strike('fists', 150), at = hitsOn(s, 9, () => { if (slow) slowly(s)(); if (s.e.mode === 'rest') leave(s); }); if (at.length < 1 || at.length > 2) return `standing still${slow ? ', slowed' : ''}: hits at ${at}`;
+    const m = strike('fists', 150), all = hitsOn(m, 9, () => { if (slow) slowly(m)(); if (m.e.mode === 'rest') leave(m); if (m.e.blow) { m.p.x = m.e.blow.x; m.p.y = m.e.blow.y; m.p.hurtCd = 0; } }); if (all.length !== 2) return `in every circle${slow ? ', slowed' : ''}: ${all.length} hits`;
+  }
+  const o = strike('fists', 150), n = hitsOn(o, 3, () => { const b = o.e.blow; if (!b) return; const a = Math.atan2(b.y - o.e.y, b.x - o.e.x); o.p.x = b.x + Math.cos(a) * (b.r + o.p.r + 3); o.p.y = b.y + Math.sin(a) * (b.r + o.p.r + 3); });
+  return n.length ? `hit just outside the circle at ${n}` : '';
+});
+test('Twin Fists: standing still you are hit by both fists, however fast the screen is', () => {
+  for (const fps of [30, 60, 61, 75, 144]) {
+    const s = strike('fists', 150); let hp = s.p.hp, n = 0; const by = []; Object.assign(s.p, { fall: 0, wobble: 0 });
+    for (let i = 0; i < fps * 3 && s.e.mode !== 'rest'; i++) { const b = s.e.blow?.n; s.t.ev(`update(${1 / fps})`); if (s.p.hp < hp - 1e-6) by.push(b); hp = s.p.hp; }
+    if (by.join() !== '0,1') return `at ${fps} pictures a second: hit by blow ${by}`;
+  }
+  return '';
+});
+test('Falling Sky: a heavy skill on the empty spot does not make the game hitch', () => {
+  const s = strike('sky', 120); until(s.game, () => s.t.ev('gone(enemies[0])'));
+  const held = () => s.t.ev(`(() => { strongFx = true; freezeUntil = -1000; const e = enemies[0]; blast(e.x, e.y, 90, 60, 'earth'); return freezeUntil + 1000; })()`);
+  if (held() > 0) return 'it hitches with nothing hit'; s.e.mode = 'rest'; return held() > 0 ? '' : 'a real hit no longer lands heavily';
+});
+// one cast of Meteors with everyone standing still: how often it hit each enemy, and how many meteors fell
+const rain = (seed, near) => {
+  const { t, game, p } = duel(150, 0, 'emberkit', [], 'volcano'); game.seed(seed);
+  t.ev('enemies.length = 0; team.length = 0; globalThis.fell = 0; globalThis.met = []');
+  const at = [[150, 0], ...near].map(([x, y], i) => { const e = t.spawnEnemy('blazefang', !i); Object.assign(e, { x: p.x + x, y: p.y + y, hp: 1e9, maxHp: 1e9, nr: i }); return [e, e.x, e.y]; });
+  t.ev('(() => { const was = hitEnemy, boom = blast; hitEnemy = (e, d, p) => { met.push(e.nr); was(e, d, p); }; blast = (...a) => { fell++; boom(...a); }; })()');
+  t.SKILLS.meteors.cast(0);
+  for (let i = 0; i < 240; i++) { t.ev(`enemies.splice(0, enemies.length, ...enemies.filter(e => e.nr >= 0)); timers.length`); for (const [e, x, y] of at) Object.assign(e, { x, y, mode: 'chase', lungeCd: 9, stunUntil: 1e9 }); p.hp = 999; p.hurtCd = 9; game.step(1); }
+  const met = t.ev('met'); return { fell: t.ev('fell'), hits: at.map(([e]) => met.filter(n => n === e.nr).length) };
+};
+test('Meteors: one cast hits a boss that is alone exactly 4 times, and all 14 still fall', () => {
+  for (let seed = 1; seed <= 12; seed++) { const { fell, hits } = rain(seed, []); if (fell !== 14 || hits[0] !== 4) return `seed ${seed}: ${fell} fell, ${hits[0]} hits`; }
+  return '';
+});
+test('Meteors: also in a tight group nobody is hit more than 4 times by one cast', () => {
+  for (let seed = 1; seed <= 12; seed++) { const { hits } = rain(seed, [[190, 30], [110, -30], [150, 60]]); if (Math.max(...hits) > 4 || Math.min(...hits) < 1) return `seed ${seed}: hits ${hits}`; }
+  return '';
+});
+test('Twin Fists: the breath spreads from 30 to 165 px, and behind it you are safe', () => {
+  const s = strike('fists', 150), { game, p, e } = s; let from = 0, to = 0, n = 0;
+  for (let i = 0; i < 240 && e.mode !== 'rest'; i++) { if (e.blow?.now) { from ||= e.blow.now; to = e.blow.now; n++; } p.hurtCd = 9; game.step(1); }
+  if (Math.abs(from - 30) > 8 || Math.abs(to - 165) > 8 || Math.abs(n / 60 - 0.7) > 0.06) return `from ${from.toFixed(0)} to ${to.toFixed(0)} in ${(n / 60).toFixed(2)}s`;
+  const b = strike('fists', 150), at = hitsOn(b, 3, () => { b.p.hurtCd = b.e.blow?.r === 165 ? 0 : 9; if (b.e.blow?.r === 165) { b.p.x = b.e.x + Math.cos(b.e.lungeAng) * -(b.e.r + b.p.r + 6); b.p.y = b.e.y; } }); return at.length ? `behind it: hit at ${at}` : '';
+});
+const sunOf = game => onGround(game, 'sun')[0];
+test('Dark Sun: 1.2 s to grow, 3 s after you at 60 px/s, then it stands still for 1.2 s and bursts once', () => {
+  const s = strike('sun', 300), { game, p, e, t } = s; const w = until(game, () => sunOf(game)); if (Math.abs(w / 60 - 1.2) > 0.05) return `it grew for ${(w / 60).toFixed(2)}s`;
+  const h = sunOf(game); if (Math.abs(Math.hypot(h.x - e.x, h.y - e.y) - 100) > 6) return 'it does not start 100 px in front'; if (h.r !== 150 || h.reach !== 320) return `rings of ${h.r} and ${h.reach} px`;
+  const hold = () => { Object.assign(p, { x: 800, y: 588 + 250, fall: 0, wobble: 0, safe: 0 }); }; Object.assign(h, { x: 800, y: 588 - 250 }); let y = h.y; // far off: no pull
+  for (let i = 0; i < 60; i++) { hold(); game.step(1); } if (Math.abs(h.y - y - 60) > 3) return `it follows at ${(h.y - y).toFixed(0)} px/s`;
+  for (let i = 0; i < 130; i++) { hold(); game.step(1); } y = h.y; for (let i = 0; i < 55; i++) { hold(); game.step(1); } if (Math.abs(h.y - y) > 0.01) return 'it still moves at the end';
+  Object.assign(p, { x: h.x, y: h.y + 150 + p.r - 4, hurtCd: 0, fall: 0, wobble: 0, safe: 0 }); const hp = p.hp, n = until(game, () => !sunOf(game), 60);
+  if (n > 20) return 'it does not burst'; const lost = hp - p.hp, want = e.dmg * 1.1; return Math.abs(lost - want) < 0.5 ? '' : `the burst cost ${lost.toFixed(1)}, not ${want.toFixed(1)}`;
+});
+test('Dark Sun pulls you at 85 px/s inside its dotted ring only, never during a dash or a fall, and never after it stops', () => {
+  const pull = (dist, set = {}, left = 4) => { const s = strike('sun', 300), { game, p, e } = s; until(game, () => sunOf(game)); const h = sunOf(game); e.x = 2000; Object.assign(p, { x: 700, y: 588, safe: 0, fall: 0, wobble: 0, ...set }); Object.assign(h, { x: 700 + dist, y: 588, life: left }); game.step(12); return p.x - 700; };
+  const near = pull(200); if (Math.abs(near - 17) > 2) return `0.2 s at 200 px: ${near.toFixed(1)} px`; const far = pull(340); if (Math.abs(far) > 0.01) return `at 340 px: ${far.toFixed(1)} px`;
+  const still = pull(200, {}, 1.1); if (Math.abs(still) > 0.01) return `after it stopped: ${still.toFixed(1)} px`; const fall = pull(200, { fall: 0.7 }); return Math.abs(fall) < 0.01 ? '' : `in a fall: ${fall.toFixed(1)} px`;
+});
+test('Dark Sun: walking away gets you out; Gravewing starts nothing else while it is there; it stops pulling when the boss is beaten', () => {
+  const s = strike('sun', -200), { game, p, e, t } = s; until(game, () => sunOf(game)); const h = sunOf(game); Object.assign(h, { x: p.x - 60, y: p.y }); e.lungeCd = 0; let busy = false; const hp = p.hp;
+  for (let i = 0; i < 260 && sunOf(game); i++) { p.x += 170 / 60; if (p.x > 1000) { p.x -= 300; h.x -= 300; } Object.assign(p, { y: 588, fall: 0, wobble: 0 }); e.x = p.x - 200; e.y = p.y; e.lungeCd = 0; game.step(1); if (e.mode === 'windup' && sunOf(game)) busy = true; }
+  if (busy) return 'another skill began'; if (p.hp < hp) return 'a walker is hit';
+  const c = strike('sun', 300); until(c.game, () => sunOf(c.game)); c.e.hp = 0; c.game.step(2); const x = c.p.x; c.game.step(30); return Math.abs(c.p.x - x) < 0.01 ? '' : 'it still pulls in the quiet';
+});
+const upNow = s => s.t.ev('gone(enemies[0])');
+test('Falling Sky: it roars 0.8 s, is away for about 5 s, and nothing can touch it there', () => {
+  const s = strike('sky', 120), { game, t, p, e } = s; const w = until(game, () => upNow(s)); if (Math.abs(w / 60 - 0.8) > 0.05) return `roars ${(w / 60).toFixed(2)}s`;
+  game.step(30); const hp = e.hp; t.ev("hitEnemy(enemies[0], 50, { type: 'fire', style: { dps: 5 }, vx: 1, vy: 0 })"); if (e.hp !== hp) return 'it can be hurt';
+  t.shots().push({ x: e.x, y: e.y, vx: 1, vy: 0, r: 8, life: 0.2, dmg: 9, pierce: 0, type: 'fire', style: {}, hit: new Set() }); game.step(2); if (e.hp !== hp || t.shots().length !== 1) return 'a shot stops at it';
+  t.ev('player.dirX = 0; player.dirY = 1'); e.x = p.x + 100; e.y = p.y; if (Math.abs(t.ev('aim()') - Math.PI / 2) > 0.01) return 'you still aim at it';
+  e.x = p.x; e.y = p.y; p.hurtCd = 0; t.ev('hazards.length = 0'); const me = p.hp; game.step(3); if (p.hp < me) return 'it hurts to stand under it';
+  const n = 35 + until(game, () => !upNow(s)); if (Math.abs(n / 60 - 5.3) > 0.12) return `away for ${(n / 60).toFixed(2)}s`; if (e.mode !== 'rest') return e.mode;
+  t.ev("hitEnemy(enemies[0], 50, { type: 'fire', style: {}, vx: 1, vy: 0 })"); if (e.hp === hp) return 'on the ground it cannot be hurt'; const r = until(game, () => e.mode !== 'rest'); return Math.abs(r / 60 - 2) < 0.08 ? '' : `rests ${(r / 60).toFixed(2)}s`;
+});
+test('Falling Sky: 3 waves of rocks a second apart, one on you, up to 4 close by, none on open sky; then it lands where you stood', () => {
+  const s = strike('sky', 120), { game, t, p, e } = s, waves = new Map(), known = new Set(); until(game, () => upNow(s)); let mark = 0, spot = null;
+  for (let i = 0; i < 400 && upNow(s); i++) { Object.assign(p, { x: 800, y: 588, hurtCd: 9, fall: 0, wobble: 0 }); for (const h of onGround(game, 'rock')) if (!known.has(h)) { known.add(h); const k = Math.round(i / 60 * 10) / 10; waves.set(k, [...(waves.get(k) || []), h]); } if (e.blow && !spot) { spot = { ...e.blow }; mark = i; } game.step(1); }
+  const at = [...waves.keys()]; if (at.length !== 3 || Math.abs(at[1] - at[0] - 1) > 0.11 || Math.abs(at[2] - at[1] - 1) > 0.11) return `waves at ${at}`;
+  for (const w of waves.values()) { if (w.length < 1 || w.length > 5) return `${w.length} rocks`; if (w.some(h => h.r !== 46 || Math.abs(h.max - 1.1) > 1e-6)) return 'wrong size or time'; if (Math.hypot(w[0].x - 800, w[0].y - 588) > 1) return 'none on you'; for (const h of w.slice(1)) { const d = Math.hypot(h.x - 800, h.y - 588); if (d < 89 || d > 221) return `one at ${d.toFixed(0)} px`; if (!game.groundAt(h.x, h.y)) return 'one on open sky'; } }
+  if (!spot || spot.r !== 125 || Math.abs((318 - mark) / 60 - 1.1) > 0.1) return `landing circle: ${JSON.stringify(spot)} at step ${mark}`;
+  return Math.hypot(e.x - spot.x, e.y - spot.y) < 1 && Math.hypot(e.x - 800, e.y - 588) < 60 ? '' : `it landed at ${e.x | 0},${e.y | 0}`;
+});
+test('Falling Sky: rocks hit at most twice and the landing once, also slowed; over open sky it lands on an island', () => {
+  for (const slow of [false, true]) { const s = strike('sky', 120), at = hitsOn(s, slow ? 13 : 7, () => { if (slow) slowly(s, 0.5)(); if (s.e.mode === 'rest') leave(s); s.p.safe = 0; const h = onGround(s.game, 'rock')[0]; if (h) { s.p.hurtCd = 0; s.p.x = h.x; s.p.y = h.y; } }); if (at.length > 3 || at.length < 2) return `${slow ? 'slowed: ' : ''}${at.length} hits at ${at}`; }
+  const s = strike('sky', 120), { game, p, e, t } = s; until(game, () => upNow(s)); let gap = null; for (let x = 100; x < 1500 && !gap; x += 20) for (let y = 100; y < 1000; y += 20) if (!game.groundAt(x, y + 20)) { gap = { x, y }; break; }
+  until(game, () => { Object.assign(p, { ...gap, fall: 0, wobble: 0, hurtCd: 9 }); return !upNow(s); }); return t.ev('isleAt(enemies[0].x, enemies[0].y + FEET)') ? '' : `it lands on the sky at ${e.x | 0},${e.y | 0}`;
+});
+test('Gravewing on the endless Cloud (its map file is missing) can still use every skill', () => {
+  for (const kind of ['fists', 'sun', 'sky']) { const s = duel(150, 0, 'emberkit', [], 'cloud'), { game, t, p } = s; t.enemies().length = 0; const e = t.spawnEnemy('galeraptor', true); e.x = p.x + 150; e.y = p.y; e.raged = true; e.hp = e.maxHp = 1e6; t.ev(`boss = enemies[0]; beginSkill(enemies[0], '${kind}')`); if (until(game, () => e.mode === 'rest') >= 600) return `${kind} never ends`; game.step(300); }
+  return '';
+});
+const AIR_POSES = { idle: [8, 8], fly: [8, 10], punch: [6, 8], breath: [6, 10], sun: [6, 4.2], roar: [5, 6], rise: [4, 12], land: [4, 1.6] };
+test('the pictures of Gravewing are all there and as big as the game thinks', () => {
+  const have = load().t.ev('AIR_POSES'); if (JSON.stringify(have) !== JSON.stringify(AIR_POSES)) return 'other frames: ' + JSON.stringify(have);
+  for (const m in AIR_POSES) { const b = fs.readFileSync(path.join(root, `sprites/boss/gravewing_${m}.png`)), w = b.readUInt32BE(16), h = b.readUInt32BE(20); if (w !== AIR_POSES[m][0] * 192 || h !== 960) return `${m}: ${w}x${h}`; }
+  return '';
+});
+test('Gravewing: every moment of every skill can be drawn, in 8 directions, and drawing changes nothing', () => {
+  const seen = new Set();
+  for (const [k] of SIDES) for (const kind of ['fists', 'sun', 'sky', 'roar']) {
+    const a = k * Math.PI / 4, s = wing(-Math.cos(a) * 150, -Math.sin(a) * 150), { game, t, p, e } = s; let ended = 0;
+    for (const m in AIR_POSES) t.ev(`SPRITES['boss/gravewing_${m}'] = { sheet: '${m}', width: ${AIR_POSES[m][0] * 192}, height: 960 }`);
+    airScreen(t); t.ev('{ globalThis.__drawn = []; const was = ctx.drawImage; ctx.drawImage = (img, ...all) => { if (AIR_POSES[img.sheet]) __drawn.push([img.sheet, ...all.slice(0, 4)]); return was(img, ...all); }; }');
+    if (kind === 'roar') { e.hp = e.maxHp * 0.4; e.lungeCd = 0; } else t.ev(`enemies[0].raged = ${kind === 'sky'}; beginSkill(enemies[0], '${kind}')`);
+    for (let i = 0; i < 700 && ended < 200; i++) {
+      p.hurtCd = 9; p.fall = p.wobble = 0; game.step(1); if (kind === 'roar') { e.lungeCd = 9; } if (e.mode === 'chase' && !onGround(game, 'sun').length) ended++; if (i % 3) continue;
+      e.icy = false; const was = JSON.stringify([e, t.ev('hazards')]); t.ev('draw()'); e.icy = false; const now = JSON.stringify([e, t.ev('hazards')]); if (now !== was) { const a = JSON.parse(was)[0], b = JSON.parse(now)[0]; return `${kind}: drawing changed ${Object.keys(b).filter(f => JSON.stringify(a[f]) !== JSON.stringify(b[f])) || 'hazards'} in ${e.mode}`; }
+      const drawn = t.ev('__drawn.splice(0)').filter(d => d[0]); for (const [m, x, y, w, h] of drawn) { seen.add(m); if (w !== 192 || h !== 192 || x < 0 || x + w > AIR_POSES[m][0] * 192 || y < 0 || y > 768) return `${kind}: ${m} cut out at ${x},${y}`; }
+      const up = t.ev('gone(enemies[0]) && skyUp(enemies[0]) >= 900'); if (!drawn.length !== up && !e.blow) return `${kind}, ${e.mode}: ${drawn.length} pictures, away ${up}`;
+    }
+  }
+  const missing = Object.keys(AIR_POSES).filter(m => !seen.has(m)); return missing.length ? 'never drawn: ' + missing : '';
+});
+test('Gravewing: without its pictures the old Galeraptor is drawn, and it is gone from the screen while it is away', () => {
+  const s = strike('sky', 100), { game, t, e } = s; airScreen(t); until(game, () => e.mode === 'lunge' && t.ev('skyUp(enemies[0]) >= 900')); for (let i = 0; i < 60 * 6; i++) { game.step(1); t.ev('draw()'); } return '';
+});
+test("Gravewing's skills have a 3D look", () => {
+  const { t } = load(); for (const id of ['fist_hit', 'graveburst', 'rockfall_hit', 'darksun_hit', 'crash_hit']) { if (!t.looks[id]) return 'no look for ' + id; for (const k of [0, 0.5, 1]) t.looks[id]({ x: 0, y: 0, a: 1, t: k, k, R: 95, r: 20, s: 3 }); }
+  return '';
+});
+test('in stage 3 of the Air a huge winged shadow glides over now and then, and only then', () => {
+  for (const stage of [1, 2, 3, 4]) { const { t } = sky(800, 588, 860, 588, 'sproutle', stage); let n = 0; airScreen(t); for (let i = 0; i < 120; i++) { t.ev(`time = ${i / 4 + 3}`); if (t.ev('bigWings()')) n++; if (i % 6 === 0) t.ev('draw()'); } if (stage === 3 ? n < 15 || n > 80 : n) return `stage ${stage}: there ${n} of 120 times`; }
+  return '';
+});
 test('a test file that cannot share out its tests says so, instead of passing with nothing run', () => {
   for (const file of ['combat_tests.js', 'arena_tests.js']) { const env = { ...process.env, PART: '0' }; delete env.CLAIMS; if (require('child_process').spawnSync(process.execPath, [path.join(__dirname, file)], { env, stdio: 'ignore' }).status === 0) return `${file} ran nothing and passed`; }
   return '';

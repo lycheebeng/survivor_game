@@ -2,9 +2,13 @@
 // with the real controls (arrow keys, Q dash, W/E/R skills, number keys in popups). Not invincible.
 // It steps out of the way of shots, leaps, swoops, slams and fires it can see, and dashes through rings.
 // Of the sea monsters it knows the slide's lane, bubbles that follow it, and the light that turns.
+// Of the Air's monsters it knows the path a Tumblit rolls along, the two whirlwinds, the spears and the lightning between them,
+// and where Skyrend's ball comes down and its four storms run.
 // It walks out of the three skills of the Volcano boss, Cindermane, once their warning has locked.
 // Against the Sea boss, Tidemaw, it leaves the geyser circles, the jet's line and the wet line after it, and walks out
 // of the closing wave through the gap; when the wave is upon it and the gap is too far, it dashes through.
+// Against the Air boss, Gravewing, it leaves the circles of the fists, the breath, the falling rocks and the landing, walks
+// against the pull of the dark sun, and gets out of its burst.
 // In the Volcano it dashes out of lava, and runs to the open gate when the stage timer ends.
 // At the Sea it likes dry sand and planks better than water, walks ashore when a shark it can see is after it,
 // and dashes out of a shark's ring once that stands still.
@@ -154,6 +158,15 @@ function playRun(env, starter, seed) {
     const PAD = player.r + 6, across = (o, x, y) => Math.abs((y - o.y) * Math.cos(o.ang) - (x - o.x) * Math.sin(o.ang)), along = (o, x, y) => (x - o.x) * Math.cos(o.ang) + (y - o.y) * Math.sin(o.ang);
     const line = (o, from) => dangers.push((x, y, t) => { const a = along(o, x, y); return t < from || a < -PAD || a > o.len + PAD ? 0 : deep(o.wide / 2 + PAD - across(o, x, y), o.wide / 2); }); // Tide Cutter: the jet, or the wet line
     let out = null; // the way through the gap of Tidemaw's ring, while the bot is in it
+    const round = (o, r, from) => dangers.push((x, y, t) => t < Math.min(from, 0.5) - 0.1 ? 0 : deep(r + PAD - Math.hypot(x - o.x, y - o.y), r)); // a circle that is hit in `from` seconds
+    const path = (at, r, when) => { // something r wide runs along these points; when(i) = seconds until it is at point i. Behind it is safe
+      const step = Math.max(1, Math.round(at.length / 26)), todo = [];
+      for (let i = 0; i < at.length; i += step) { const w = when(i); if (w > -0.1 && Math.hypot(at[i][0] - player.x, at[i][1] - player.y) < soon + r + PAD) todo.push([at[i][0], at[i][1], w]); }
+      if (todo.length) dangers.push((x, y, t) => { let worst = 0; for (const [px, py, w] of todo) if (t >= Math.min(w, 0.5) - 0.1 && t < w + 0.2) worst = Math.max(worst, deep(r + PAD - Math.hypot(x - px, y - py), r)); return worst; });
+    };
+    const arms = (o, from) => { const L = game.ATTACKS.storm; for (let k = 0; k < 4; k++) { // from = seconds until the four storms start (below 0: they are on their way)
+      const a = o.turn + k * Math.PI / 2; path(Array.from({ length: 16 }, (_, i) => [o.x + Math.cos(a) * i * 16, o.y + Math.sin(a) * i * 16]), L.wide / 2, i => from + i * 16 / L.arms * L.run);
+    } };
     const tide = (c, r, rest) => { // r = how far the wave is from the middle now, rest = seconds until it is there
       const px = player.x - c.x, py = player.y - c.y, d = Math.hypot(px, py), off = (x, y) => { const a = Math.atan2(y - c.y, x - c.x) - c.gap; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))); };
       const speed = r / rest, inGap = (x, y, far) => off(x, y) < c.half - Math.asin(Math.min(1, PAD / Math.max(far, 1))), ready = c.closing;
@@ -166,6 +179,11 @@ function playRun(env, starter, seed) {
     const bossDanger = (e, far) => { // the giants of the other maps have no row in BOSSES: it doesn't dodge their charge
       const L = game.BOSSES[s.map]?.skills[e.attack];
       if (e.attack === 'tide' && e.mode === 'windup') { tide({ x: e.tx, y: e.ty, gap: e.gap, half: L.gap, wide: L.wide, column: L.column }, L.r, L.close); return; } // the gap shows from the start
+      if (s.map === 'cloud') { // Gravewing: the circle of its next blow, or of its landing
+        const b = e.blow; if (!b || !L || b.hit) return;
+        const left = e.attack === 'sky' || e.mode === 'windup' ? e.modeLeft : b.wait - (L.time - e.modeLeft - (b.n - 1) * L.gap);
+        if (Math.hypot(b.x - player.x, b.y - player.y) < b.r + PAD + soon) round(b, b.r, Math.max(0, left)); return;
+      }
       if (e.attack === 'geyser' || e.attack === 'tide') return; // the rest of them lies on the ground: s.hazards
       if (!L || e.mode === 'windup' && e.attack !== 'quake' && e.modeLeft > L.lock) return; // not locked yet: it can't know where this goes
       if (e.attack === 'jet') { line({ x: e.x, y: e.y, ang: e.lungeAng, len: game.jetReach(e), wide: L.wide }, 0); return; }
@@ -194,10 +212,26 @@ function playRun(env, starter, seed) {
         return out <= 0 ? 0 : deep(backOff ? Math.min(round, out) : round, 200);
       });
     };
+    let drag = { x: 0, y: 0, for: 0 }; // how the dark sun pulls it, in px per second, and for how many seconds more
     for (const h of s.hazards) {
+      if (h.kind === 'rock') { if (Math.hypot(h.x - player.x, h.y - player.y) < h.r + PAD + soon) round(h, h.r, h.life); continue; }
+      if (h.kind === 'sun') {
+        const dx = h.x - player.x, dy = h.y - player.y, d = Math.hypot(dx, dy) || 1, still = h.life <= h.still;
+        if (!still && d < h.reach && !(player.safe > 0)) drag = { x: dx / d * h.pull, y: dy / d * h.pull, for: h.life - h.still };
+        if (still) round(h, h.r, h.life); else dangers.push((x, y) => 0.4 * deep(h.r + PAD - Math.hypot(x - h.x, y - h.y), h.r)); // it still follows: keep away from its middle
+        continue;
+      }
       if (h.kind === 'line') { line(h, Math.min(h.life, 0.5) - 0.1); continue; }
       if (h.kind === 'geyser') { dangers.push((x, y, t) => t < Math.min(h.life, 0.5) - 0.1 ? 0 : deep(h.r + PAD - Math.hypot(x - h.x, y - h.y), h.r)); continue; }
       if (h.kind === 'tide') { const dash = tide({ ...h, closing: true }, h.r, Math.max(0.01, h.life)); if (dash) return dash; continue; }
+      if (h.cast) { // the Air's own: whirl, bolt, ball, arms
+        if (h.hit || h.cast.left <= 0) continue;
+        if (h.kind === 'whirl') path(h.path, h.r, i => i / (h.path.length - 1) * h.max - (h.max - h.life));
+        else if (h.kind === 'bolt') for (const side of game.boltSides(h.spots)) line(side, Math.min(h.life - game.ATTACKS.spears.flash, 0.5) - 0.1);
+        else if (h.kind === 'ball') { round(h, h.r, h.life); arms(h, h.life); }
+        else arms(h, h.life - h.max);
+        continue;
+      }
       const rx = h.x - player.x, ry = h.y - player.y, gap = Math.hypot(rx, ry) - h.r;
       if (h.kind === 'fire') { if (gap < 60) dangers.push((x, y) => Math.hypot(x - h.x, y - h.y) < h.r + player.r + 4); }
       else if (!h.hit && gap > 0 && gap < 30 && player.dashCd <= 0) return { x: rx, y: ry, dash: true }; // a ring: dash through it, towards the middle
@@ -220,17 +254,24 @@ function playRun(env, starter, seed) {
       if (e.boss) { bossDanger(e, far); continue; }
       const L = game.ATTACKS[e.attack];
       if (e.attack === 'slam') { const r = L.r * (e.mini ? game.MINI.reach : 1) + player.r + 6; if (far < r) dangers.push((x, y, t) => t >= Math.min(e.modeLeft, 0.5) && Math.hypot(x - e.x, y - e.y) < r); }
+      else if (e.plan) { // the Air's own monsters: their warning shows all of it, so it goes as soon as it has seen it
+        const up = e.mode === 'windup' ? e.modeLeft : 0, { at, len, paths, spots } = e.plan; if (up > L.windup * 0.7) continue;
+        if (e.attack === 'roll') path(at, L.wide / 2, i => e.mode === 'windup' ? up + i * 4 / L.pace : (i * 4 - len) / L.pace + e.modeLeft);
+        else if (e.attack === 'twin') for (const p of paths) path(p, L.r, i => up + i / (p.length - 1) * L.run);
+        else if (e.attack === 'spears') for (const o of spots) round(o, L.r, up);
+        else { round(e.plan, L.r, up + L.fly); arms(e.plan, up + L.fly); }
+      }
       else if (e.attack === 'beam') { if (e.mode === 'lunge' || e.modeLeft <= L.lock) turning(e, L, far); }
       else if (L.speed && L.time && (e.mode === 'lunge' || e.modeLeft <= L.windup * 0.4)) { // its aim is locked: keep out of the lane
         const ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), len = (e.attack === 'slide' ? game.laneLength(e) : L.speed * L.time) + e.r;
         if (far < len + 40) dangers.push((x, y) => { const along = (x - e.x) * ux + (y - e.y) * uy; return along > -e.r && along < len && Math.abs((y - e.y) * ux - (x - e.x) * uy) < e.r + player.r + 4; });
       }
     }
-    const near = s.enemies.filter(e => Math.hypot(e.x - player.x, e.y - player.y) < player.speed * 0.65 + e.r + player.r + 6 && !(e.boss && e.mode === 'lunge' && e.attack === 'pounce')); // the others are out of reach, or fly over you
+    const near = s.enemies.filter(e => Math.hypot(e.x - player.x, e.y - player.y) < player.speed * 0.65 + e.r + player.r + 6 && !(e.boss && e.mode === 'lunge' && e.attack === 'pounce') && !upInSky(e)); // the others are out of reach, or fly over you
     const cost = (dx, dy, enough) => { // stops counting at `enough`: that way has lost already
       let c = 0;
       for (let t = 0.1; t < 0.65; t += 0.1) {
-        const x = player.x + (dx * player.speed + (air ? air.vx : 0)) * t, y = player.y + (dy * player.speed + (air ? air.vy : 0)) * t;
+        const x = player.x + (dx * player.speed + (air ? air.vx : 0)) * t + drag.x * Math.min(t, drag.for), y = player.y + (dy * player.speed + (air ? air.vy : 0)) * t + drag.y * Math.min(t, drag.for);
         for (const hit of dangers) c += 2 * hit(x, y, t); // true counts as 1, false as 0
         for (const e of near) if (Math.hypot(e.x - x, e.y - y) < e.r + player.r + 6) c += 2; // no walking into another one
         if (game.solidAt(x, y) || lava && game.inLava(x, y) || noFoot(x, y)) c += 3;
@@ -249,6 +290,7 @@ function playRun(env, starter, seed) {
     }
     return best;
   }
+  const upInSky = e => e.mode === 'lunge' && e.attack === 'sky'; // Gravewing is up in the sky: nothing to aim at or to back away from
   const tap = k => { key(k, true); key(k, false); };
 
   game.seed(seed);
@@ -291,6 +333,7 @@ function playRun(env, starter, seed) {
     let ax = 0, ay = 0, near = 0, closest = Infinity;
     const keep = Math.min(...team.map(m => game.SPECIES[m.id].range)) * stats.range * 0.6; // stay inside the team's reach
     for (const e of enemies) {
+      if (upInSky(e)) continue;
       const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) - e.r;
       closest = Math.min(closest, d);
       if (d < keep) { near++; const w = 1 / Math.max(20, d) ** 2; ax += dx * w; ay += dy * w; }
@@ -316,7 +359,7 @@ function playRun(env, starter, seed) {
     }
     else {
       const g = pickups.find(g => Math.hypot(g.x - player.x, g.y - player.y) < 300);
-      const e = boss || enemies[0];
+      const e = [boss, ...enemies].find(o => o && !upInSky(o));
       const off = offTheEdge(player);
       if (g) goTo(player, g, enemies);
       else if (e && closest > keep * 1.4) goTo(player, e, enemies);
@@ -324,8 +367,8 @@ function playRun(env, starter, seed) {
       else steer(0, 0);
     }
     const slot = team.findIndex(m => m.skillCd <= 0);
-    if (slot >= 0 && (near > 3 || (boss && closest < 400)) && enemies.length) {
-      const t = enemies.reduce((a, e) => Math.hypot(e.x - player.x, e.y - player.y) < Math.hypot(a.x - player.x, a.y - player.y) ? e : a);
+    if (slot >= 0 && (near > 3 || (boss && closest < 400)) && enemies.some(e => !upInSky(e))) {
+      const t = enemies.filter(e => !upInSky(e)).reduce((a, e) => Math.hypot(e.x - player.x, e.y - player.y) < Math.hypot(a.x - player.x, a.y - player.y) ? e : a);
       steer(t.x - player.x, t.y - player.y); game.step(1); // aim first: skills go the way you last moved
       if (P().state !== 'PLAYING' && P().state !== 'WAVE_BREAK') continue;
       tap('wer'[slot]); use['WER'[slot]]++;
@@ -366,6 +409,7 @@ function start(job) {
   });
 }
 async function main() {
+  const code = require('./code_state.js'), hash = code.codeHash();
   const t0 = Date.now(), jobs = [0, CHECK, ...Array.from({ length: runs - 1 }, (_, i) => i + 1)], told = {};
   let shown = 0;
   await Promise.all(Array.from({ length: PROCESSES }, async () => {
@@ -379,7 +423,9 @@ async function main() {
   const same = !!told[0].again && JSON.stringify(told[0].again) === JSON.stringify(told[CHECK].x);
   const wins = all.filter(o => o !== told[CHECK] && o.x?.state === 'VICTORY').length;
   console.log(`\n${wins}/${runs} won | repeatable: ${same ? 'yes' : 'NO'} | self-checks failed: ${failed} | ${((Date.now() - t0) / 1000).toFixed(1)}s real time`);
-  process.exit(same && !failed && !crashed.length ? 0 : 1);
+  const ok = same && !failed && !crashed.length;
+  if (ok && runs >= 5 && seed0 === 1 && !onlyMap && code.codeHash() === hash) code.rememberPass(hash); // the stop hook needn't play these games again, unless code changed meanwhile
+  process.exit(ok ? 0 : 1);
 }
 function print(r, { x, crash }) {
   if (crash) console.log(`run ${r + 1} CRASHED:`, crash);

@@ -1,7 +1,7 @@
 // Arena tests that need a running game: node tools/arena_tests.js  (exit code 1 if any fail)
 // They load index.html the same way tools/sim.js does, then reach inside the game script to set up a scene.
 // All tests: 4 processes side by side, each doing every 4th test. Only some: node tools/arena_tests.js wading
-const only = process.argv[2] || '', PARTS = 4;
+const only = process.argv[2] || '', PARTS = +process.env.PARTS || 4;
 if (!only && !process.env.PART) {
   const CLAIMS = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'tests-')); // a test is taken by whoever makes its folder in here first, so no part sits idle
   const part = i => new Promise(done => {
@@ -450,7 +450,7 @@ test('onward: nothing remembers the old clock', () => {
 });
 test('the Sea is tougher by its two numbers, the Volcano is not', () => {
   const { t, game } = load(), row = m => t.ev(`[MAPS.${m}.tough, MAPS.${m}.bossTough].join()`);
-  if (row('volcano') !== '1,1' || row('cloud') !== '7,3' || row('mountain') !== '1,1') return 'another map is tougher';
+  if (row('volcano') !== '1,1' || row('cloud') !== '5,3' || row('mountain') !== '1,1') return 'another map is tougher';
   for (const [what, make, key] of [['monster', "spawnEnemy('drizzlet')", 'tough'], ['mini-boss', 'spawnMini()', 'tough'], ['boss', "spawnEnemy('torrentail', true)", 'bossTough']]) {
     const hp = n => { game.seed(1); game.start('emberkit', 'sea'); t.ev(`MAPS.sea.${key} = ${n}; enemies.length = 0; ${make}; 0`); return game.peek().enemies.at(-1).maxHp; };
     const own = t.ev(`MAPS.sea.${key}`); if (!(own > 1)) return `${key} is ${own}`;
@@ -608,9 +608,18 @@ test('each element upgrades its own skills, and a pair skill gets both: fire dam
   }
   return wrong.join('; ');
 });
+test('air upgrades: 10% more push at level 1, then 15, 20, 25 and 30%, for skills with and without a push of their own', () => {
+  const { game, t } = stage(), e = t.spawnEnemy('emberkit'), more = [0, 0.1, 0.15, 0.2, 0.25, 0.3];
+  const kick = (n, style) => { game.peek().orbs.air = n; e.kx = e.ky = 0; e.hp = 1e6; t.hitEnemy(e, 1, { type: 'air', style, vx: 1, vy: 0 }); return e.kx; };
+  for (let n = 0; n <= 5; n++) {
+    const own = kick(n, { knockback: 200 }), none = kick(n, {});
+    if (Math.abs(own - 200 * (1 + more[n])) > 0.01 || Math.abs(none - 300 * more[n]) > 0.01) return `level ${n}: ${own.toFixed(1)} and ${none.toFixed(1)}`;
+  }
+  return '';
+});
 test('air makes the Tornado pull harder', () => {
   const x = air => { const { game, t } = stage(); t.enemies().length = 0; game.peek().orbs.air = air; const p = game.peek().player, e = t.spawnEnemy('emberkit'); e.x = p.x; e.y = p.y - 60; e.speed = 0; e.lungeCd = 1e9; e.hp = 1e6; t.SKILLS.tornado.cast(0); game.step(10); return e.y - p.y + 60; };
-  return x(3) > x(0) * 1.2 ? '' : `pulled ${x(0)} and ${x(3)}px`;
+  const more = x(5) / x(0) - 1; return Math.abs(more - 0.3) < 0.05 ? '' : `at level 5 it pulls ${Math.round(more * 100)}% harder, not 30%`;
 });
 test('the basic shots of an orb get its element too', () => {
   const lost = fire => { const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano'); game.peek().orbs.fire = fire; const p = game.peek().player, e = t.spawnEnemy('emberkit'); e.x = p.x + 80; e.y = p.y; e.speed = 0; e.lungeCd = 1e9; e.hp = 1e6; for (let i = 0; i < 200 && e.hp === 1e6; i++) game.step(1); return 1e6 - e.hp; };
@@ -743,7 +752,7 @@ test('each stage of the Sea adds its own monsters, about 6 in 10; nobody else me
     if (own.some(id => !!count[id] !== want[n].includes(id)) || count.gloamlure) return `stage ${n}: ${JSON.stringify(count)}`;
     const share = own.reduce((sum, id) => sum + (count[id] || 0), 0) / 2000; if (Math.abs(share - 0.7) > 0.04) return `stage ${n}: ${share} of the Sea`; // 0.6, and a quarter of the rest is water too
   }
-  for (const map of ['volcano', 'cloud']) { const { game, t } = load(); game.seed(1); game.start('emberkit', map); for (let i = 0; i < 1000; i++) { const id = t.pickSpawnSpecies(); if (game.SPECIES[id].style) return `${id} on ${map}`; } }
+  for (const map of ['volcano', 'cloud']) { const { game, t } = load(); game.seed(1); game.start('emberkit', map); for (let i = 0; i < 1000; i++) { const id = t.pickSpawnSpecies(); if (game.SPECIES[id].style && (map === 'volcano' || game.SPECIES[id].type === 'water')) return `${id} on ${map}`; } }
   const { game } = load(); return game.BASE_FORMS.join() === 'emberkit,drizzlet,gustling,sproutle' ? '' : `starters: ${game.BASE_FORMS}`;
 });
 test('a Lumibell in play always has a partner, and the pair costs two turns', () => {
@@ -894,7 +903,7 @@ test('the Air: after Tidemaw comes the cliff, the corridor and stage 1 of the Ai
   if (s.team.length !== 2 || s.player.level !== 25 || s.coins !== money) return `team ${s.team.length}, level ${s.player.level}, coins ${s.coins} of ${money}`;
   return Math.abs(t.ev('runTime') - 400 - clock) < 0.1 ? '' : `played ${t.ev('runTime')}, not 400 + ${clock}`;
 });
-test('the Air: its giant is the last boss: beating it wins the run', () => {
+test('the Air: Gravewing is the last boss: beating it wins the run', () => {
   const env = beaten('cloud'), { game, page } = env; run(game, 3.7); if (game.peek().state !== 'VICTORY') return game.peek().state;
   return /in the Air/.test(page.summary.textContent) && /war is not over/.test(page.summary.textContent) ? '' : page.summary.textContent;
 });
@@ -917,7 +926,7 @@ test('the Air: evolved monsters are mixed in, and the endless Cloud is not tough
   const o = airAt(1, OPEN_SKY); return o.t.ev('[MAPS.cloud.tough, MAPS.cloud.bossTough].join()') === '1,1' && o.t.ev('evolvedChance() === EVOLVED_CHANCE') ? '' : 'the endless Cloud changed';
 });
 
-test('the Air: the giant finds its way to you from beside every pillar', () => {
+test('the Air: Gravewing finds its way to you from beside every pillar', () => {
   const { game, t } = airAt(4), A = t.ev('arena'), stuck = []; let tried = 0;
   game.step(120); const s = game.peek(), b = s.boss; quiet(game); s.enemies.splice(0, s.enemies.length, b); b.speed = 200; b.hp = b.maxHp = 1e9; // fast, so the test is short
   for (let r = 1; r < A.rows - 1; r++) for (let c = 1; c < A.cols - 1; c++) {
@@ -960,5 +969,15 @@ test('the Air: a wobble does not come along through the gate', () => {
   return p.wobble || p.fall ? 'wobble ' + p.wobble + ', fall ' + p.fall : '';
 });
 test('the title does not say that you can walk off an island', () => /Step or get blown off/.test(require('fs').readFileSync(require('path').join(__dirname, '../index.html'), 'utf8')) ? 'walking stops at an edge' : '');
+test('the Air: its own monsters per stage, and Skyrend is its mini-boss', () => {
+  const own = ['tumblit', 'galewyrm', 'voltusk'], evolved = { rumblor: 'tumblit', stormwyrm: 'galewyrm', thundertusk: 'voltusk' };
+  for (const [stage, want] of [[1, 'tumblit'], [2, 'tumblit,galewyrm'], [3, 'tumblit,galewyrm,voltusk'], [4, 'tumblit']]) {
+    const { t } = airAt(stage), ids = Array.from({ length: 600 }, () => t.ev('pickSpawnSpecies()')), got = own.filter(id => ids.some(o => (evolved[o] || o) === id)).join();
+    if (got !== want) return `stage ${stage}: ${got || 'none'}`;
+    if (!ids.includes('rumblor') || !ids.includes('gustling') || ids.includes('skyrend')) return `stage ${stage}: ${[...new Set(ids)]}`;
+    if (stage < 4) { t.ev('spawnMini()'); const m = t.ev('enemies').find(e => e.mini); if (m?.id !== 'skyrend') return `stage ${stage}: mini-boss ${m?.id}`; }
+  }
+  const { t } = airAt(1); return own.some(id => t.ev('BASE_FORMS').includes(id)) ? 'it can be your own monster' : '';
+});
 for (const [ok, name, msg] of results) console.log(ok ? 'PASS' : 'FAIL', name, msg ? '- ' + msg : '');
 process.exit(results.every(r => r[0]) ? 0 : 1);

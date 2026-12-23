@@ -100,6 +100,14 @@ const SPECIES = {
   reefling:    { name: 'Reefling',    type: 'water', hp: 42, atk: 5,  cd: 0.45, range: 200, r: 10, color: '#e87', style: 'volley', swim: 2.2, evolvesTo: 'reefbrute' },
   reefbrute:   { name: 'Reefbrute',   type: 'water', hp: 96, atk: 9,  cd: 0.3,  range: 240, r: 14, color: '#b43', style: 'volley', swim: 2.2 },
   gloamlure:   { name: 'Gloamlure',   type: 'water', hp: 60, atk: 9,  cd: 0.3,  range: 240, r: 13, color: '#426', style: 'beam' }, // the Sea's mini-boss
+  // The Air's own monsters (enemies only). walks: it keeps to the ground, although its element is air
+  tumblit:     { name: 'Tumblit',     type: 'air', hp: 26, atk: 6,  cd: 0.6,  range: 300, r: 9,  color: '#b8a58c', style: 'roll', walks: true, evolvesTo: 'rumblor' },
+  rumblor:     { name: 'Rumblor',     type: 'air', hp: 60, atk: 12, cd: 0.45, range: 320, r: 13, color: '#8d7a66', style: 'roll', walks: true },
+  galewyrm:    { name: 'Galewyrm',    type: 'air', hp: 30, atk: 6,  cd: 0.6,  range: 300, r: 9,  color: '#9fdcc8', style: 'twin', evolvesTo: 'stormwyrm' },
+  stormwyrm:   { name: 'Stormwyrm',   type: 'air', hp: 70, atk: 12, cd: 0.45, range: 320, r: 13, color: '#6fb8c8', style: 'twin' },
+  voltusk:     { name: 'Voltusk',     type: 'air', hp: 42, atk: 7,  cd: 0.6,  range: 300, r: 10, color: '#d6b27c', style: 'spears', walks: true, evolvesTo: 'thundertusk' },
+  thundertusk: { name: 'Thundertusk', type: 'air', hp: 96, atk: 14, cd: 0.45, range: 320, r: 14, color: '#c79a4a', style: 'spears', walks: true },
+  skyrend:     { name: 'Skyrend',     type: 'air', hp: 60, atk: 9,  cd: 0.3,  range: 240, r: 13, color: '#5a4fa8', style: 'storm' }, // the Air's mini-boss
 };
 const BASE_FORMS = ['emberkit', 'drizzlet', 'gustling', 'sproutle'];
 const MAX_TEAM = 3;
@@ -112,18 +120,19 @@ const MAX_TEAM = 3;
 const SKILLS = {
   fireball:     { name: 'Fireball',     cd: 1.6, text: 'An exploding shot',                cast: a => shoot('fire', a, { fx: 'fireball', speed: 420, r: 8, dmg: 30, splash: 70, range: 450 }) },
   flamethrower: { name: 'Flamethrower', cd: 6,   text: 'Burns everything in front for 1.5s', cast: () => repeat(20, 0.075, () => shoot('fire', aim() + rand(-0.35, 0.35), { fx: 'flamethrower', speed: 320, r: 7, dmg: 7, pierce: 99, range: 170 })) },
-  meteors:      { name: 'Meteors',      cd: 12,  text: 'Meteors rain on enemies across the screen', cast: () => repeat(14, 0.15, () => {
+  meteors:      { name: 'Meteors',      cd: 12,  text: 'Meteors rain on enemies across the screen', cast: () => { const aimed = new Map(), hits = new Map(); repeat(14, 0.15, () => { // aimed and hits: how often this cast chose, and hurt, each enemy
     const v = view(); // the screen's middle: the player, unless the camera has stopped at a wall
-    const seen = enemies.filter(e => Math.abs(e.x - v.x) < viewW() / 2 && Math.abs(e.y - v.y) < viewH() / 2);
+    const seen = enemies.filter(e => !gone(e) && !(aimed.get(e) >= METEOR_MOST) && Math.abs(e.x - v.x) < viewW() / 2 && Math.abs(e.y - v.y) < viewH() / 2);
     const t = seen.length ? pick(seen) : { x: v.x + rand(-0.5, 0.5) * viewW(), y: v.y + rand(-0.5, 0.5) * viewH() };
+    if (seen.length) aimed.set(t, (aimed.get(t) || 0) + 1); // nobody left to choose: it falls anywhere on the screen
     const x = t.x, y = t.y; // a warning circle, the meteor falls in from the top left, then it lands
     fxAt('meteorwarn', x, y, 150, METEOR_FALL, { loop: true });
     fxAt('meteors', x - 200, y - 200, 60, METEOR_FALL, { loop: true, vx: 200 / METEOR_FALL, vy: 200 / METEOR_FALL });
     later(METEOR_FALL, () => {
-      blast(x, y, 75, 60, 'fire');
+      blast(x, y, 75, 60, 'fire', { hits, most: METEOR_MOST });
       fxAt('meteors', x, y, 150, 0.6, { hit: true }); burst(x, y, CHIPS.fire, 24, 220, 0.5); shake(3); sfx('fireball_hit', 0.3);
     });
-  }) },
+  }); } },
   waterjet:     { name: 'Water Jet',    cd: 1.2, text: 'A fast shot that slows',             cast: a => shoot('water', a, { fx: 'waterjet', speed: 700, r: 5, dmg: 18, pierce: 2, slow: 0.4, slowTime: 2, range: 500 }) },
   tidalwave:    { name: 'Tidal Wave',   cd: 6,   text: 'A wave that pushes and slows',       cast: a => shoot('water', a, { fx: 'tidalwave', speed: 300, r: 40, dmg: 20, pierce: 99, knockback: 300, slow: 0.5, slowTime: 2, range: 400 }) },
   whirlpool:    { name: 'Whirlpool',    cd: 13,  text: 'A vortex that drags enemies in',     cast: a => zone({ x: player.x + Math.cos(a) * 180, y: player.y + Math.sin(a) * 180, r: 150, life: 5, dps: 25, pull: 120, type: 'water', fx: 'whirlpool' }) },
@@ -139,7 +148,7 @@ const SKILLS = {
   rockthrow:    { name: 'Rock Throw',   cd: 2,   text: 'A heavy rock that pierces',          cast: a => shoot('earth', a, { fx: 'rockthrow', speed: 320, r: 10, dmg: 40, pierce: 4, range: 450 }) },
   spikes:       { name: 'Stone Spikes', cd: 5,   text: 'A line of spikes bursts forward',    cast: a => { const x = player.x, y = player.y; let i = 0; repeat(8, 0.05, () => { i++; const sx = x + Math.cos(a) * i * 45, sy = y + Math.sin(a) * i * 45; blast(sx, sy, 32, 35, 'earth'); fxAt('spikes', sx, sy, 48, 0.65); burst(sx, sy, CHIPS.earth, 3); }); } },
   avalanche:    { name: 'Avalanche',    cd: 13,  text: 'Boulders roll across the screen',    cast: a => { shake(3); const v = view(); for (let k = -3; k <= 3; k++) shoot('earth', a, { fx: 'avalanche', x: v.x - Math.cos(a) * viewW() / 2 - Math.sin(a) * k * 70, y: v.y - Math.sin(a) * viewW() / 2 + Math.cos(a) * k * 70, speed: 280, r: 24, dmg: 50, pierce: 99, range: viewW() + 200 }); } },
-  lightning:    { name: 'Lightning',    cd: 3.5, text: 'Strikes the 6 nearest enemies',      cast: () => enemies.filter(e => Math.hypot(e.x - player.x, e.y - player.y) < 400).sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y)).slice(0, 6).forEach(e => {
+  lightning:    { name: 'Lightning',    cd: 3.5, text: 'Strikes the 6 nearest enemies',      cast: () => enemies.filter(e => !gone(e) && Math.hypot(e.x - player.x, e.y - player.y) < 400).sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y)).slice(0, 6).forEach(e => {
     blast(e.x, e.y, 30, 45, 'water', { also: 'fire', color: '#ff6' });
     fxAt('lightning', e.x, e.y, 80, 0.35); burst(e.x, e.y, CHIPS.spark, 6); shake(2);
   }) },
@@ -185,6 +194,7 @@ const FRAME = 0.05; // seconds per animation frame (pixel-art timing)
 const CHIPS = { fire: ['#ffd23f', '#ff8a1f', '#e8401c'], water: ['#e8fbff', '#9ee8ff', '#3aa0ff'],
                 air: ['#f2f5f7', '#c3d0d8', '#b8f0c8'], earth: ['#d9b48a', '#a7744a', '#8a8f94'], spark: ['#fffde0', '#fff04a', '#c9a6ff'] };
 const METEOR_FALL = 0.5; // a meteor lands 0.5s after its warning circle appears (matches the whistle in its sound)
+const METEOR_MOST = 4; // one cast of Meteors chooses, and hurts, the same enemy at most this often: a boss that is alone would get all 14
 
 // ---------- Waves ----------
 const WAVES = 5;            // the last wave is the boss wave
@@ -224,13 +234,13 @@ const ORB = {
   max: 5, cost: 30, rise: 2,    // most upgrades per element, the first one's price, and how many times dearer each later one is; you can buy one per stage
   fire: 0.2,                    // +20% damage per level
   water: 0.1, slowTime: 1.5,    // monsters move 10% slower per level; lasts this long if the skill has no slow of its own
-  air: 0.2, push: 60,           // +20% push (or pull) per level; skills without a push of their own get this much per level
+  air: [0, 0.1, 0.15, 0.2, 0.25, 0.3], push: 300, // how much more push (or pull) at each level; a skill without a push of its own gets that share of 300
   earth: 0.2, stunRest: 1.5,    // stunned for 0.2s per level, then it can't be stunned again for 1.5s
 };
 const ORB_TEXT = { // what level n of an element does, for the shrine and the HUD
   fire:  n => `+${Math.round(ORB.fire * n * 100)}% damage`,
   water: n => `${Math.round(ORB.water * n * 100)}% slower monsters`,
-  air:   n => `+${Math.round(ORB.air * n * 100)}% push`,
+  air:   n => `+${Math.round(ORB.air[n] * 100)}% push`,
   earth: n => `${(ORB.earth * n).toFixed(1)}s stun`,
 };
 const SPAWN = { every: 0.9, grow: 1.2, per: 30, min: 0.1 }; // a monster every 0.9s at the start; 1.2 times as many every 30s of the run
@@ -244,7 +254,7 @@ const waveLength = () => arena ? STAGE_LENGTH : WAVE_LENGTH;
 const MAPS = {
   volcano:  { name: 'Volcano',  type: 'fire',  ground: '#2a1714', grid: '#3d211c', pool: 'lava', tough: 1, bossTough: 1 },
   sea:      { name: 'Sea',      type: 'water', ground: '#10202e', grid: '#18304a', pool: 'shallow', tough: 3.5, bossTough: 1.5 },
-  cloud:    { name: 'Air',      type: 'air',   ground: '#2a2f3a', grid: '#3a4150', wind: true, tough: 7, bossTough: 3 },
+  cloud:    { name: 'Air',      type: 'air',   ground: '#2a2f3a', grid: '#3a4150', wind: true, tough: 5, bossTough: 3 },
   mountain: { name: 'Mountain', type: 'earth', ground: '#1f1d16', grid: '#302c20', pool: 'rock', tough: 1, bossTough: 1 },
 };
 // Pools: Volcano lava, Sea shallow water and Mountain rocks. The ground is split into squares, and a hash of each square decides
@@ -511,7 +521,7 @@ function stepOn(o, dx, dy) { // its own walking: it stops at an edge, or slides 
 }
 function fallOff(e) { // a walker over the sky: gone for good, and it pays like any other kill. Mini-bosses and bosses come back up
   if (e.mini || e.boss) { Object.assign(e, landingAt(e.x, e.y, 16), { kx: 0, ky: 0 }); return; }
-  e.hp = 0; airLog.drops++; fallers.push({ x: e.x, y: e.y, r: e.r, id: e.id, t: 0 }); sfx('kill', 0.2); dropLoot(e);
+  e.hp = 0; airLog.drops++; fallers.push({ x: e.x, y: e.y, r: e.r, id: e.id, row: e.row, t: 0 }); sfx('kill', 0.2); dropLoot(e);
 }
 function onGround(x, y) { // where a coin dropped at x, y ends up
   if (!arena?.air || groundAt(x, y)) return { x, y };
@@ -669,6 +679,7 @@ function groundAngle(e, straight) { // the way over the islands: to the best squ
 function chaseAngle(e) { // which way e should walk to reach the player
   const straight = Math.atan2(player.y - e.y, player.x - e.x);
   if (arena?.sea && e.boss) return wideAngle(e, straight);
+  if (bossRow(e)?.flies) return straight;
   if (arena && e.way && walksHere(e)) { // first to the end of its last short step, or it would turn back halfway
     const dx = e.way.x - e.x, dy = e.way.y - e.y, d = Math.hypot(dx, dy); if (d > 3 && d < HALF * 8 && groundLine(e, e.way, 4)) return Math.atan2(dy, dx);
   }
@@ -754,13 +765,15 @@ if (ARENAS.volcano) { // lava, walls and the camera, tried out on the Volcano
 
 // ---------- Sprites: sprites/<id>.png, monsters 32x32 facing you, trainer 32x48. Missing file = coloured circle. ----------
 // sprites/trainer_walk.png is the trainer's walk sheet: 4 rows (down, right, up, left) x 8 frames, 48x48 each.
+// Every monster has the same kind of sheet, sprites/<id>_walk.png, made by tools/make_walks.js; without it the still picture is drawn.
 // Cindermane has one sheet per move, sprites/boss/cindermane_<move>.png, made by tools/make_boss.js: frames of 192x192 side by side,
 // and 5 rows: seen from the front, front right, right, back right, back. The left sides are the right ones mirrored.
 const POSES = { idle: [6, 7], stalk: [8, 9], run: [6, 14], crouch: [4, 8], leap: [3, 10], land: [3, 9], inhale: [3, 6], breath: [4, 12], rage: [7, 8] }; // frames, frames per second
 // Tidemaw has the same kind of sheets, sprites/boss/tidemaw_<move>.png, made by tools/make_sea_boss.js; _sea = the same move while it stands in water
+const AIR_POSES = { idle: [8, 8], fly: [8, 10], punch: [6, 8], breath: [6, 10], sun: [6, 4.2], roar: [5, 6], rise: [4, 12], land: [4, 1.6] }; // Gravewing's: [frames, frames per second]
 const SEA_POSES = { idle: [6, 7], haul: [8, 8], swim: [8, 9], slap: [5, 5], rear: [4, 5], jet: [4, 10], roar: [5, 5], slap_sea: [5, 5], rear_sea: [4, 5], jet_sea: [4, 10], roar_sea: [5, 5] };
 const SPRITES = {};
-for (const id of [...Object.keys(SPECIES), 'trainer', 'trainer_walk', ...Object.keys(POSES).map(move => 'boss/cindermane_' + move), ...[...Object.keys(SEA_POSES), 'fin'].map(move => 'boss/tidemaw_' + move)]) {
+for (const id of [...Object.keys(SPECIES).flatMap(id => [id, id + '_walk']), 'tumblit_roll', 'rumblor_roll', 'trainer', 'trainer_walk', ...Object.keys(POSES).map(move => 'boss/cindermane_' + move), ...[...Object.keys(SEA_POSES), 'fin'].map(move => 'boss/tidemaw_' + move), ...Object.keys(AIR_POSES).map(move => 'boss/gravewing_' + move)]) {
   const img = new Image();
   img.onload = () => { SPRITES[id] = img; };
   img.src = `sprites/${id}.png`;
@@ -774,6 +787,8 @@ function walkRow(dx, dy) {
   return dy < 0 ? 2 : 0;
 }
 console.assert(walkRow(0, 1) === 0 && walkRow(1, 0) === 1 && walkRow(0, -1) === 2 && walkRow(-1, 0) === 3 && walkRow(-0.7, -0.7) === 3, 'walk rows');
+// The row for a monster: it keeps the row it has until another direction is clearly stronger, so a slanted way doesn't make it flicker.
+const walkTurn = (row, dx, dy) => Math.abs(dx) > Math.abs(dy) * (row % 2 ? 0.8 : 1.25) ? (dx > 0 ? 1 : 3) : dy > 0 ? 0 : 2;
 const FX_IMG = {}; // skill effect strips; a missing one falls back to the old coloured circles
 for (const id in FX) for (const k of FX[id].hit ? [id, id + '_hit'] : [id]) {
   const img = new Image();
@@ -1083,7 +1098,7 @@ function aim() { // the angle skills fire at, in any of 360 degrees
     return Math.atan2(mouse.y - sy, mouse.x - sx);
   }
   let best = null, bestD = AUTO_AIM_RANGE ** 2;
-  for (const e of enemies) { const d = (e.x - player.x) ** 2 + (e.y - player.y) ** 2; if (d < bestD) { bestD = d; best = e; } }
+  for (const e of enemies) { const d = (e.x - player.x) ** 2 + (e.y - player.y) ** 2; if (d < bestD && !gone(e)) { bestD = d; best = e; } }
   return best ? Math.atan2(best.y - player.y, best.x - player.x) : Math.atan2(player.dirY, player.dirX); // nobody near: the way you move
 }
 const power = () => stats.power * (1 + 0.1 * (player.level - 1)); // skills grow with you, like enemies grow with time
@@ -1097,10 +1112,11 @@ function shoot(type, ang, o) { // a projectile; o holds speed, r, dmg, range and
   shots.push({ x: o.x ?? hand.x, y: o.y ?? hand.y, vx: Math.cos(ang) * o.speed, vy: Math.sin(ang) * o.speed, r: o.r,
                life: o.range / o.speed, max: o.range / o.speed, style: o, dmg: o.dmg * power(), type, pierce: o.pierce || 0, hit: new Set() });
 }
-function blast(x, y, r, dmg, type, o = {}) { // instant hit on everything in a circle; knockback pushes away from the middle
+function blast(x, y, r, dmg, type, o = {}) { // instant hit on everything in a circle; knockback pushes away from the middle; hits and most: explosions that share `hits` hurt the same enemy at most `most` times
+  const spared = e => o.hits?.get(e) >= o.most;
   effects.push({ x, y, r, life: 0.25, color: o.color || TYPE_COLOR[type] });
-  if (dmg >= 45 && enemies.some(e => circlesHit({ x, y, r }, e))) freeze(0.045); // a heavy skill connects
-  for (const e of enemies) if (e.hp > 0 && circlesHit({ x, y, r }, e)) hitEnemy(e, dmg * power(), { type, style: o, vx: e.x - x || 1, vy: e.y - y });
+  if (dmg >= 45 && enemies.some(e => !gone(e) && !spared(e) && circlesHit({ x, y, r }, e))) freeze(0.045); // a heavy skill connects
+  for (const e of enemies) if (e.hp > 0 && !spared(e) && circlesHit({ x, y, r }, e)) { o.hits?.set(e, (o.hits.get(e) || 0) + 1); hitEnemy(e, dmg * power(), { type, style: o, vx: e.x - x || 1, vy: e.y - y }); }
 }
 function zone(o) { zones.push({ tick: 0, max: o.life, ...o }); } // a circle that stays: x, y, r, life, dps, type, and optional vx/vy, follow, pull, knockback
 function repeat(times, every, fn) { timers.push({ n: times, every, left: 0, fn }); } // run fn `times` times, `every` seconds apart
@@ -1229,6 +1245,11 @@ const ATTACKS = {
   bubble: { range: 260, windup: 0.5, time: 0, speed: 0, fly: 70, turn: 2, rest: 0.6, wait: [2.8, 3], gap: 2, hold: 200, back: 130, r: 9, life: 4, dmg: 0.5, apart: 1.2 }, // comes after you, turning `turn` radians a second; a pair takes turns, `gap` apart; evolved: two, `apart` radians to each side
   volley: { range: 200, windup: 0.5, time: 0.3, speed: 0, fly: 130, rest: 0.6, wait: [3, 5], hold: 140, back: 100, r: 7, life: 3, dmg: 0.5, fan: 0.45 }, // one shot at the start of `time` and one at the end; evolved: 3 each
   beam: { range: 247, windup: 1.0, lock: 0.4, time: 1.6, speed: 0, rest: 1.5, wait: [2, 3.5], reach: 300, wide: 36, sweep: 70 * Math.PI / 180, dmg: 1, hits: 1 }, // a mini-boss, so 280px from its middle
+  // The Air's own. hits = how often one throw can hurt you at most
+  roll: { range: 230, windup: 0.7, lock: 1, still: 0.3, time: 1.15, speed: 0, pace: 330, far: 380, more: 160, wide: 30, rest: 1.2, wait: [2, 4] }, // rolls `far` px at `pace` along the path it shows and bounces off a pillar (evolved: twice), with at least `more` to go; `time` is only a guess, the path decides
+  twin: { range: 260, windup: 0.8, time: 0, speed: 0, rest: 0.6, wait: [3, 5], hold: 220, back: 170, run: 1.7, r: 17, dmg: 0.6, again: 0.6, hits: 1, most: 2 }, // two whirlwinds that cross where you stood; `most` = pairs under way at once, from all of them together; evolved: a second pair after a warning of `again`
+  spears: { range: 240, windup: 0.7, time: 0, speed: 0, rest: 0.8, wait: [3, 5], hold: 180, back: 110, r: 20, dmg: 0.7, apart: 95, behind: 120, glow: 0.8, flash: 0.35, wide: 26, bolt: 1.1, hits: 2 }, // spears `apart` to each side of you, then lightning between them; evolved: a third one `behind` you
+  storm: { range: 267, windup: 0.6, time: 0, speed: 0, fly: 1.3, rest: 2.8, wait: [2, 3.5], r: 34, arms: 240, wide: 34, run: 0.9, dmg: 1, hits: 2 }, // a mini-boss, so 300px from its middle; the ball flies for `fly`, then four storms run out along the arms; it rests until 1.5 s after the ball came down
 };
 const STYLE = { fire: 'leap', water: 'spit', air: 'swoop', earth: 'slam' };  // which attack each element uses
 const PACE = { fire: 1.25, water: 1, air: 1, earth: 0.75 };                 // walking speed times this
@@ -1250,7 +1271,15 @@ const BOSSES = { volcano: { name: 'Cindermane', art: 'boss/cindermane', near: 11
   sea: { name: 'Tidemaw', art: 'boss/tidemaw', hp: 2, near: 110, edge: 70, wait: [1.4, 2.55], rage: 0.625, roar: 1.0, pose: tidePose, tint: { multiply: '#ff8aa0', glow: '#ff4a6a' }, skills: {
     geyser: { range: 400, windup: 0.6, lock: 0,   time: 1.4, rest: 1.2, r: 60, count: 5, gap: 0.35, wait: 0.9, dmg: 0.7, hits: 2 },
     jet:    { range: 350, windup: 1.0, lock: 0.5, time: 0.8, rest: 1.2, reach: 420, wide: 70, wait: 0.8, dmg: 0.9, burst: 0.6, hits: 1 },
-    tide:   { range: 350, windup: 1.2, lock: 0,   time: 0,   rest: 1.4, r: 270, wide: 20, gap: Math.PI / 6, close: 2.6, dmg: 0.8, column: { r: 70, dmg: 0.9 }, raged: true } } } };
+    tide:   { range: 350, windup: 1.2, lock: 0,   time: 0,   rest: 1.4, r: 270, wide: 20, gap: Math.PI / 6, close: 2.6, dmg: 0.8, column: { r: 70, dmg: 0.9 }, raged: true } } },
+  // Gravewing. flies: straight over gaps and pillars. All its circles are worked out once and lie still, so they show where it really hits.
+  // fists: two fists `gap` seconds apart, each `far` px ahead and `side` px to one side, each carries it `step` px forward; then a breath at the ground, `wait` seconds later, that spreads from `from` to `r` px in `spread` seconds
+  // sun: a ball that follows you at `follow` px/s and pulls at `pull` px/s inside `reach`, for `life` seconds; then it stands still for `still` seconds and bursts over r
+  // sky: it is away for `time` seconds: `waves` of up to `count` rocks, then its own shadow: a circle of r, `wait` seconds before it lands there
+  cloud: { name: 'Gravewing', art: 'boss/gravewing', hp: 2, flies: true, near: 110, edge: 70, wait: [1.4, 2.55], rage: 0.75, roar: 1.0, pose: wingPose, tint: { multiply: '#d08aff', glow: '#a040ff' }, skills: {
+    fists: { range: 260, windup: 0.7, lock: 0.7, time: 2.15, rest: 1.6, r: 68, far: 135, side: 48, step: 50, gap: 0.55, dmg: 0.8, hits: 2, breath: { wait: 0.9, r: 165, far: 165, from: 30, spread: 0.7, dmg: 0.9 } },
+    sun:   { range: 400, windup: 1.2, lock: 0,   time: 0,   rest: 1.4, r: 150, reach: 320, far: 100, follow: 60, pull: 85, life: 3, still: 1.2, dmg: 1.1 },
+    sky:   { range: 350, windup: 0.8, lock: 0,   time: 5.3, rest: 2,   r: 125, wait: 1.1, dmg: 1.1, hits: 2, first: 0.8, gap: 1, waves: 3, count: 5, near: [90, 220], rock: { r: 46, wait: 1.1, dmg: 0.7 }, raged: true } } } };
 const GALE_PUSH = 420;    // how hard an evolved swoop throws you: about 70px
 const RING = { max: 180, speed: 220, width: 10, dmg: 0.8 }; // an evolved slam: a ring that runs outward from it; dash through
 const TRAIL = { r: 14, gap: 18, life: 2, dmg: 0.5 };         // an evolved leap drops a fire every `gap` px
@@ -1282,10 +1311,11 @@ function skillsFor(e, d) { // the skills a boss with its own row may start at di
 function startAttack(e, d) { // begins a wind-up if this monster may attack now; d = distance to you
   const skills = bossRow(e) && skillsFor(e, d); let kind = attackOf(e);
   const tooFar = skills ? !skills.length : d - e.r > (e.boss ? BOSS_LUNGE : ATTACKS[kind]).range;
-  if (e.lungeCd > 0 || tooFar || !onScreen(e, bossRow(e)?.edge) || (arena && !clearWalk(arena, e.x, e.y, player.x, player.y, 0))) return false;
-  if ((kind === 'leap' || kind === 'slide') && walksHere(e) && !groundLine(e, player)) return false; // it won't jump into the sky
+  if (e.lungeCd > 0 || tooFar || !onScreen(e, bossRow(e)?.edge) || (arena && !bossRow(e)?.flies && !clearWalk(arena, e.x, e.y, player.x, player.y, 0))) return false;
+  if ((kind === 'leap' || kind === 'slide' || kind === 'roll') && walksHere(e) && !groundLine(e, player)) return false; // it won't jump into the sky
   if (kind !== 'leap' && !e.mini && enemies.filter(takesTurn).length >= MAX_ATTACKERS) return false; // it waits its turn
-  if (e.boss && hazards.some(h => h.kind === 'tide')) return false; // its wave is still closing: while you run for the gap, nothing else comes from it
+  if (kind === 'twin' && enemies.filter(o => o.attack === 'twin' && o.mode === 'windup').length + hazards.filter(h => h.kind === 'whirl').length / 2 >= ATTACKS.twin.most) return false; // they run on long after the warning, and too many crossings leave no way out
+  if (e.boss && hazards.some(h => h.kind === 'tide' || h.kind === 'sun')) return false; // its wave is still closing, or its dark sun still pulls: while you run from that, nothing else comes from it
   if (skills) kind = e.last = pick(skills);
   if (kind === 'bubble' && e.mate?.hp > 0) e.mate.lungeCd = Math.max(e.mate.lungeCd, ATTACKS.bubble.gap); // a pair takes turns
   beginSkill(e, kind);
@@ -1294,9 +1324,11 @@ function startAttack(e, d) { // begins a wind-up if this monster may attack now;
   return true;
 }
 function beginSkill(e, kind) { // its warning starts now
-  if (kind === 'breath' || kind === 'beam') e.side = random() < 0.5 ? 1 : -1; // which way the fire or the light will turn
-  e.attack = kind; e.trail = 0; e.again = false; e.mode = 'windup'; e.modeLeft = attackRow(e).windup;
+  if (kind === 'breath' || kind === 'beam' || kind === 'fists') e.side = random() < 0.5 ? 1 : -1; // which way the fire or the light will turn, or which fist comes first
+  e.attack = kind; e.trail = 0; e.again = false; e.mode = 'windup'; e.modeLeft = attackRow(e).windup; e.blow = null; e.placed = 0;
+  if (kind === 'fists') aimFist(e, attackRow(e), 0);
   if (kind === 'tide') { e.tx = player.x; e.ty = player.y; e.gap = tideGap(e, e.tx, e.ty); } // the ring stays where you are now
+  if (PLAN[kind]) { e.lungeAng = Math.atan2(player.y - e.y, player.x - e.x); e.plan = PLAN[kind](e); }
 }
 function callPack(e) {
   const near = enemies.filter(o => o !== e && !o.boss && o.hp > 0 && o.mode === 'chase' && !o.called && SPECIES[o.id].type === 'fire' && Math.hypot(o.x - e.x, o.y - e.y) < PACK.range);
@@ -1307,7 +1339,7 @@ function walk(e, d) { // how fast it goes, and which way, while it isn't attacki
   // The slow boss speeds up past 200px, so it keeps up with you about 325px away, inside your range (Cindermane: past `near`, about 235px away)
   const ang = chaseAngle(e), kind = attackOf(e), L = ATTACKS[kind];
   if (kind === 'leap' || (arena && !clearWalk(arena, e.x, e.y, player.x, player.y, 0))) return { speed: e.boss ? e.speed + Math.max(0, d - (bossRow(e)?.near ?? 200)) : e.speed, ang };
-  if (L.hold && d < L.hold) return { speed: d < L.back ? e.speed * 0.7 : 0, ang: (arena?.air ? Math.atan2(player.y - e.y, player.x - e.x) : ang) + Math.PI };
+  if (L.hold && d < L.hold) return { speed: d < L.back ? e.speed * 0.7 : 0, ang: (arena?.air ? Math.atan2(player.y - e.y, player.x - e.x) : ang) + Math.PI, look: Math.atan2(player.y - e.y, player.x - e.x) }; // it backs away, but keeps looking at you
   if (kind === 'swoop' && d < L.orbit + 60) { // round you, drifting in or out until it is `orbit` away
     const pull = Math.max(-1, Math.min(1, (d - L.orbit) / 60));
     return { speed: e.speed, ang: Math.atan2(Math.cos(ang) * e.side + Math.sin(ang) * pull, -Math.sin(ang) * e.side + Math.cos(ang) * pull) };
@@ -1331,7 +1363,9 @@ function blowBubbles(e, L) {
 function release(e) { // the warning of a spit, a bubble, a slam or a quake is over: here it comes
   if (e.attack === 'quake') return bossBlast(e, e.x, e.y, attackRow(e), 'quake', 'earthquake');
   if (e.attack === 'tide') return sendTide(e, attackRow(e));
+  if (e.attack === 'sun') return throwSun(e, attackRow(e));
   const L = ATTACKS[e.attack];
+  if (PLAN[e.attack]) return throwPlan(e, L);
   if (e.attack === 'spit') foeShoot(e, L);
   else if (e.attack === 'bubble') blowBubbles(e, L);
   else { // slam
@@ -1342,7 +1376,49 @@ function release(e) { // the warning of a spit, a bubble, a slam or a quake is o
     if (onScreen(e)) shake(3); sfx('rockthrow_hit', 0.25);
   }
 }
-const inAir = e => e.mode === 'lunge' && e.attack === 'pounce'; // it flies over you and over walls; only its landing hits
+const gone = e => e.mode === 'lunge' && e.attack === 'sky'; // Gravewing is up in the sky: nothing aims at it, touches it or hurts it
+const inAir = e => gone(e) || (e.mode === 'lunge' && e.attack === 'pounce'); // it flies over you and over walls; only its landing hits
+// ---------- Gravewing's skills ----------
+function aimFist(e, L, n) { // the circle of its n-th blow (0 and 1: a fist, 2: the breath), from where it will stand by then
+  e.lungeAng = Math.atan2(player.y - e.y, player.x - e.x);
+  const ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), step = n ? Math.min(L.step, Math.max(0, Math.hypot(player.x - e.x, player.y - e.y) - 60)) : 0; // it doesn't walk through you
+  const far = (n < 2 ? L.far : L.breath.far) + step, side = n < 2 ? L.side * e.side * (n ? -1 : 1) : 0, wait = n === 0 ? L.windup : n === 1 ? L.gap : L.breath.wait;
+  e.stride = step / STRIDE; e.blow = { n, x: e.x + ux * far - uy * side, y: e.y + uy * far + ux * side, r: n < 2 ? L.r : L.breath.r, side: Math.sign(side), wait, now: 0 }; // now = how far the breath has spread
+}
+const STRIDE = 0.2; // seconds one step forward takes
+function fistStep(e, L) { // by its own clock, so a slowed Gravewing stays in step with its circles. Returns how fast it goes
+  const t = L.time - e.modeLeft + 1e-6, B = L.breath, start = L.gap + B.wait; // t = 0: the first fist lands
+  const hit = (r, dmg) => e.hits < L.hits && circlesHit({ x: e.blow.x, y: e.blow.y, r }, player) && hurtPlayer(e.dmg * dmg, true) && !!++e.hits;
+  while (e.placed < 2 && t >= e.placed * L.gap) {
+    hit(L.r, L.dmg); fxAt('fist', e.blow.x, e.blow.y, L.r * 2, 0.6, { hit: true, flat: 'meteors' }); shake(6); sfx('rockthrow_hit', 0.6);
+    aimFist(e, L, ++e.placed);
+  }
+  if (e.placed === 2 && t >= start) { e.placed = 3; sfx('flamethrower', 0.7); }
+  if (e.placed === 3) { e.blow.now = Math.min(B.r, B.from + (B.r - B.from) * (t - start) / B.spread); if (!e.blow.hit && hit(e.blow.now, B.dmg)) e.blow.hit = true; }
+  return t < STRIDE || (t >= L.gap && t < L.gap + STRIDE) ? e.stride : 0;
+}
+function throwSun(e, L) {
+  const life = L.life + L.still;
+  hazards.push({ kind: 'sun', x: e.x + Math.cos(e.lungeAng) * L.far, y: e.y + Math.sin(e.lungeAng) * L.far, r: L.r, reach: L.reach, follow: L.follow, pull: L.pull, still: L.still, life, max: life, dmg: e.dmg * L.dmg }); sfx('whirlpool', 0.7);
+}
+function sunStep(h, dt) {
+  const dx = player.x - h.x, dy = player.y - h.y, d = Math.hypot(dx, dy); if (h.life <= h.still || calm || d < 1) return;
+  const go = Math.min(d, h.follow * dt); h.x += dx / d * go; h.y += dy / d * go;
+  if (d > h.reach || d < 8 || player.dashLeft > 0 || player.fall > 0 || player.safe > 0) return; // after a fall you get a moment to find your feet
+  player.x -= dx / d * h.pull * dt; player.y -= dy / d * h.pull * dt; if (arena) pushOutOfSolid(arena, player);
+}
+function skyStep(e, L) { // while it is away: the rocks, then the circle where it comes down
+  const t = L.time - e.modeLeft + 1e-6;
+  while (e.placed < L.waves && t >= L.first + e.placed * L.gap) {
+    e.placed++;
+    for (let i = 0; i < L.count; i++) {
+      const a = rand(0, Math.PI * 2), d = i ? rand(...L.near) : 0, x = player.x + Math.cos(a) * d, y = player.y + Math.sin(a) * d;
+      if (!i || !arena?.air || groundAt(x, y)) hazards.push({ kind: 'rock', x, y, r: L.rock.r, life: L.rock.wait, max: L.rock.wait, dmg: e.dmg * L.rock.dmg, cast: e.cast }); // a rock over the open sky falls on nothing
+    }
+  }
+  if (!e.blow && e.modeLeft <= L.wait) { const s = arena?.air ? landingAt(player.x, player.y) : landingSpot(e, player.x, player.y); e.blow = { x: s.x, y: s.y, r: L.r }; sfx('growl', 0.6); }
+  if (e.blow) { e.x = e.blow.x; e.y = e.blow.y; }
+}
 function touchesSolid(A, x, y, r) { // does a circle overlap a wall or landmark? A hair (0.01px) is fine: that is rounding
   const T = A.tile;
   for (let c = Math.floor((x - r) / T); c <= Math.floor((x + r) / T); c++) for (let q = Math.floor((y - r) / T); q <= Math.floor((y + r) / T); q++) {
@@ -1361,6 +1437,97 @@ function landingSpot(e, x, y) { // the nearest open place to (x, y) where all of
   }
   return { x: spot.x, y: spot.y };
 }
+// ---------- The Air's own attacks: chosen when the warning starts (e.plan), so the warning shows exactly what comes ----------
+const PLAN = {
+  roll: rollPath,
+  twin: e => ({ paths: whirlPaths(e.x, e.y, player.x, player.y) }),
+  spears: e => ({ spots: spearSpots(e) }),
+  storm: () => ({ x: player.x, y: player.y, turn: random() < 0.5 ? 0 : Math.PI / 4 }), // a + or an x round you
+};
+function rollPath(e) { // where a roll towards e.lungeAng goes: a point every 4px. It bounces off pillars and ends at the edge of the sky (fell)
+  const L = ATTACKS.roll, r = Math.min(e.r, SLIM), wall = (x, y) => !!arena && touchesSolid(arena, x, y, r), at = [[e.x, e.y]];
+  let x = e.x, y = e.y, ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), bounces = isEvolved(e) ? 2 : 1, fell = false;
+  for (let left = L.far; left > 0; left -= 4) {
+    const nx = x + ux * 4, ny = y + uy * 4;
+    if (wall(nx, ny)) {
+      if (!bounces--) break;
+      const side = wall(nx, y), top = wall(x, ny); // which way is it blocked? A corner turns it right round
+      if (side || !top) ux = -ux;
+      if (top || !side) uy = -uy;
+      left = Math.max(left, L.more); continue;
+    }
+    at.push([x = nx, y = ny]);
+    if (arena?.air && overSky({ x, y })) { fell = true; break; }
+  }
+  return { at, len: (at.length - 1) * 4, fell };
+}
+function rollOn(e) { // puts a rolling monster where it is on its path by now: by time, so slow motion and pushes can't take it off the path
+  const { at, len } = e.plan, go = Math.min(at.length - 1, Math.max(0, len - e.modeLeft * ATTACKS.roll.pace) / 4), i = Math.min(at.length - 2, Math.floor(go));
+  if (i < 0) return;
+  const [ax, ay] = at[i], [bx, by] = at[i + 1]; e.x = ax + (bx - ax) * (go - i); e.y = ay + (by - ay) * (go - i); e.lungeAng = Math.atan2(by - ay, bx - ax);
+}
+const rolling = e => e.mode === 'lunge' && e.attack === 'roll' && !!e.plan;
+function whirlPaths(x, y, tx, ty) { // two curves from (x, y) that cross at (tx, ty) after 20 of their 28 pieces and then run straight on
+  const dx = tx - x, dy = ty - y, on = Math.max(60, Math.hypot(dx, dy));
+  return [-1, 1].map(s => {
+    const cx = x + dx * 0.5 - dy * s * 0.62, cy = y + dy * 0.5 + dx * s * 0.62, a = Math.atan2(ty - cy, tx - cx);
+    return Array.from({ length: 29 }, (_, i) => {
+      const u = Math.min(1, i / 20), v = 1 - u, past = Math.max(0, i / 20 - 1) * on;
+      return [v * v * x + 2 * v * u * cx + u * u * tx + Math.cos(a) * past, v * v * y + 2 * v * u * cy + u * u * ty + Math.sin(a) * past];
+    });
+  });
+}
+function spearSpots(e) { // two on either side of you, a bit turned; the third from an evolved one is behind you
+  const L = ATTACKS.spears, to = Math.atan2(player.y - e.y, player.x - e.x), a = to + Math.PI / 2 + rand(-0.5, 0.5);
+  const spot = (ang, d) => stickSpot(player.x + Math.cos(ang) * d, player.y + Math.sin(ang) * d);
+  return [spot(a, L.apart), spot(a + Math.PI, L.apart), ...(isEvolved(e) ? [spot(to, L.behind)] : [])];
+}
+function stickSpot(x, y) { // the nearest place where a spear can stick: ground, and not in a pillar
+  const ok = (px, py) => !arena || ((!arena.air || groundAt(px, py)) && !touchesSolid(arena, px, py, 14));
+  for (let r = 0; r < 400; r += 8) for (let k = 0; k < (r ? 16 : 1); k++) {
+    const px = x + Math.cos(k * Math.PI / 8) * r, py = y + Math.sin(k * Math.PI / 8) * r; if (ok(px, py)) return { x: px, y: py };
+  }
+  return { x, y };
+}
+const boltSides = spots => (spots.length > 2 ? [[0, 1], [1, 2], [2, 0]] : [[0, 1]]).map(([i, k]) => { // the lines between the spears
+  const a = spots[i], b = spots[k]; return { x: a.x, y: a.y, ang: Math.atan2(b.y - a.y, b.x - a.x), len: Math.hypot(b.x - a.x, b.y - a.y), wide: ATTACKS.spears.wide };
+});
+const stormArms = (h, out) => [0, 1, 2, 3].map(k => ({ x: h.x + Math.cos(h.turn + k * Math.PI / 2) * out, y: h.y + Math.sin(h.turn + k * Math.PI / 2) * out, r: ATTACKS.storm.wide / 2 })); // where the four small storms are when they have run `out` px
+function castHits(h, hit, dmg = h.dmg) { // an attack of several parts: each part hurts you once, all of them together `cast.left` times
+  if (!h.hit && h.cast.left > 0 && hit && hurtPlayer(dmg)) { h.hit = true; h.cast.left--; }
+}
+function throwPlan(e, L) { // the warning is over
+  const cast = { left: L.hits }, dmg = e.dmg * L.dmg;
+  if (e.attack === 'twin') {
+    for (const path of e.plan.paths) hazards.push({ kind: 'whirl', path, x: path[0][0], y: path[0][1], r: L.r, life: L.run, max: L.run, dmg, cast, hit: false });
+    sfx('tornado', 0.2);
+  } else if (e.attack === 'spears') {
+    const { spots } = e.plan, h = { kind: 'bolt', spots, life: L.glow + L.flash, max: L.glow + L.flash, dmg: e.dmg * L.bolt, cast, hit: false };
+    castHits({ cast }, spots.some(o => circlesHit({ x: o.x, y: o.y, r: L.r }, player)), dmg);
+    for (const o of spots) burst(o.x, o.y, ['#ffe98a', '#d6b27c', '#fff'], 5, 140, 0.3);
+    hazards.push(h); sfx('rockthrow_hit', 0.2);
+  } else {
+    const { x, y, turn } = e.plan;
+    hazards.push({ kind: 'ball', x, y, x0: e.x, y0: e.y - 30, turn, r: L.r, life: L.fly, max: L.fly, dmg, cast }); sfx('cyclone', 0.35);
+  }
+}
+function airHazard(h) { // one step of a whirlwind, of the lightning between spears, of Skyrend's ball or of its four storms. h.life is already counted down
+  const done = Math.min(1, 1 - h.life / h.max);
+  if (h.kind === 'whirl') {
+    const go = done * (h.path.length - 1), i = Math.min(h.path.length - 2, Math.floor(go)), [ax, ay] = h.path[i], [bx, by] = h.path[i + 1];
+    h.x = ax + (bx - ax) * (go - i); h.y = ay + (by - ay) * (go - i); castHits(h, circlesHit(h, player));
+  } else if (h.kind === 'bolt') {
+    if (h.life > ATTACKS.spears.flash) return;
+    if (!h.lit) { h.lit = true; sfx('lightning', 0.3); shake(2); }
+    castHits(h, boltSides(h.spots).some(s => inLine(s, player)));
+  } else if (h.kind === 'arms') castHits(h, stormArms(h, done * ATTACKS.storm.arms).some(o => circlesHit(o, player)));
+  else if (h.life <= 0) { // the ball comes down
+    const L = ATTACKS.storm; castHits(h, circlesHit(h, player));
+    effects.push({ x: h.x, y: h.y, r: h.r, life: 0.35, max: 0.35, color: '#a99cff', soft: true }); burst(h.x, h.y, ['#fff6b0', '#a99cff', '#5a4fa8'], 14, 260, 0.45);
+    hazards.push({ kind: 'arms', x: h.x, y: h.y, turn: h.turn, life: L.run, max: L.run, dmg: h.dmg, cast: h.cast, hit: false }); shake(4); sfx('lightning', 0.4);
+  }
+}
+const AIR_HAZARDS = ['whirl', 'bolt', 'ball', 'arms'];
 function bossBlast(e, x, y, L, fx, sound) { // one hit on everything within L.r of (x, y)
   if (circlesHit({ x, y, r: L.r }, player)) hurtPlayer(e.dmg * L.dmg, true);
   fxAt(fx, x, y, L.r * 2, 0.6, { hit: true, flat: 'meteors' }); // flat = the picture to use without 3D
@@ -1420,6 +1587,12 @@ function burstHazard(h) { // a circle, a wet line or the middle of the wave shoo
   if (h.kind === 'geyser') {
     if (h.cast.left > 0 && circlesHit(h, player) && hurtPlayer(h.dmg, true)) h.cast.left--; // one chain hits at most twice
     fxAt('geyser', h.x, h.y, h.r * 2, 0.7, { hit: true, flat: 'tidalwave' }); shake(3); sfx('waterjet_hit', 0.5);
+  } else if (h.kind === 'rock') {
+    if (h.cast.left > 0 && circlesHit(h, player) && hurtPlayer(h.dmg, true)) h.cast.left--;
+    fxAt('rockfall', h.x, h.y, h.r * 2, 0.6, { hit: true, flat: 'meteors' }); shake(3); sfx('rockthrow_hit', 0.35);
+  } else if (h.kind === 'sun') {
+    if (circlesHit(h, player)) hurtPlayer(h.dmg, true);
+    fxAt('darksun', h.x, h.y, h.r * 2, 0.8, { hit: true, flat: 'meteors' }); shake(9); sfx('meteors');
   } else if (h.kind === 'line') {
     if (inLine(h, player)) hurtPlayer(h.dmg, true);
     for (let d = 30; d < h.len; d += 48) fxAt('geyser', h.x + Math.cos(h.ang) * d, h.y + Math.sin(h.ang) * d, h.wide, 0.6, { hit: true, flat: 'tidalwave' });
@@ -1476,12 +1649,14 @@ function moveFoeAttacks(dt) {
       const off = Math.abs(Math.hypot(player.x - h.x, player.y - h.y) - h.r);
       if (!h.hit && off < RING.width / 2 + player.r && hurtPlayer(h.dmg)) h.hit = true;
     } else if (h.kind === 'fire') { if (circlesHit(h, player)) hurtPlayer(h.dmg); }
+    else if (AIR_HAZARDS.includes(h.kind)) airHazard(h);
     else {
       if (h.kind === 'tide') {
         h.r = Math.max(0, h.from * h.life / h.max);
         const off = Math.abs(Math.hypot(player.x - h.x, player.y - h.y) - h.r);
         if (!h.hit && off < h.wide / 2 + player.r && !inGap(h, player) && hurtPlayer(h.dmg, true)) h.hit = true;
       }
+      if (h.kind === 'sun') sunStep(h, dt);
       if (h.life <= 0) burstHazard(h);
     }
   }
@@ -1497,27 +1672,43 @@ function attackStep(e, dt) { // moves the monster through chase -> windup -> lun
   e.modeLeft -= dt;
   if (e.mode === 'windup' && e.modeLeft > (L.lock ?? L.windup * 0.4)) e.lungeAng = Math.atan2(player.y - e.y, player.x - e.x); // then the aim locks: step aside!
   if (e.attack === 'pounce' && e.mode === 'windup' && e.modeLeft > L.lock) { const s = landingSpot(e, player.x, player.y); e.tx = s.x; e.ty = s.y; } // its circle locks too
+  if (e.attack === 'roll' && e.mode === 'windup') {
+    if (e.modeLeft > ATTACKS.roll.still) e.plan = rollPath(e); // from where it is now: wind or a push may have moved it
+    else [e.x, e.y] = e.plan.at[0]; // you have seen the path: now nothing can bend it any more
+  }
   if (e.modeLeft <= 0) {
-    if (e.mode === 'windup' && !L.time) { release(e); e.mode = 'rest'; e.modeLeft = L.rest; }
-    else if (e.mode === 'windup') { e.mode = 'lunge'; e.modeLeft = L.time; e.fromX = e.x; e.fromY = e.y; e.hits = 0; if (e.attack === 'breath') sfx('flamethrower', 0.7); if (e.attack === 'geyser') { e.placed = 0; e.cast = { left: L.hits }; } if (e.attack === 'jet') sfx('waterjet', 0.7); if (e.attack === 'volley') foeShoot(e, L); if (e.attack === 'slide') e.lane = laneLength(e); }
+    if (e.mode === 'windup' && !L.time) {
+      release(e);
+      if (e.attack === 'twin' && isEvolved(e) && !e.again) { e.again = true; e.plan = PLAN.twin(e); e.modeLeft = L.again; } // the second pair, aimed again
+      else { e.mode = 'rest'; e.modeLeft = L.rest; }
+    }
+    else if (e.mode === 'windup') { e.mode = 'lunge'; e.modeLeft = L.time; e.fromX = e.x; e.fromY = e.y; e.hits = 0; if (e.attack === 'breath') sfx('flamethrower', 0.7); if (e.attack === 'geyser' || e.attack === 'sky') { e.placed = 0; e.cast = { left: L.hits }; } if (e.attack === 'jet') sfx('waterjet', 0.7); if (e.attack === 'volley') foeShoot(e, L); if (e.attack === 'slide') e.lane = laneLength(e); if (rolling(e)) { e.modeLeft = e.plan.len / L.pace; sfx('rockthrow', 0.25); } }
     else if (e.mode === 'lunge') {
-      if (inAir(e)) { e.x = e.tx; e.y = e.ty; bossBlast(e, e.x, e.y, L, 'pounce', 'meteors'); } // it lands
+      if (e.attack === 'pounce') { e.x = e.tx; e.y = e.ty; bossBlast(e, e.x, e.y, L, 'pounce', 'meteors'); } // it lands
+      if (e.attack === 'fists') fistStep(e, L); // the end of its breath
+      if (e.attack === 'sky') { skyStep(e, L); bossBlast(e, e.x, e.y, L, 'crash', 'avalanche'); }
+      if (bossRow(e)) e.blow = null;
       if (e.attack === 'geyser') placeGeysers(e, L); // the last one
       if (e.attack === 'jet') hazards.push({ kind: 'line', x: e.x, y: e.y, ang: e.lungeAng, len: jetReach(e), wide: L.wide, life: L.wait, max: L.wait, dmg: e.dmg * L.burst });
       e.mode = 'rest'; e.modeLeft = L.rest;
       if (e.attack === 'volley') foeShoot(e, L); // its second shot
       if (e.attack === 'slide') slideOver(e, L);
+      if (e.attack === 'roll') { if (e.plan) [e.x, e.y] = e.plan.at.at(-1); e.dizzy = true; } // dizzy, whether it hit you or not
     }
     else { e.mode = 'chase'; e.called = e.dizzy = false; e.hits = 0; e.lungeCd = rand(...(row || L).wait) * (e.raged ? row.rage : 1); } // the rest or the roar is over
   }
-  if (inAir(e)) { const k = 1 - e.modeLeft / L.time; e.x = e.fromX + (e.tx - e.fromX) * k; e.y = e.fromY + (e.ty - e.fromY) * k; } // placed by time, so slow motion can't make it miss
+  if (e.mode === 'lunge' && e.attack === 'fists') return { speed: fistStep(e, L), ang: e.lungeAng };
+  if (gone(e)) skyStep(e, L);
+  else if (inAir(e)) { const k = 1 - e.modeLeft / L.time; e.x = e.fromX + (e.tx - e.fromX) * k; e.y = e.fromY + (e.ty - e.fromY) * k; } // placed by time, so slow motion can't make it miss
   if (e.mode === 'lunge' && e.attack === 'breath' && e.hits < L.hits && breathHits(e, d) && hurtPlayer(e.dmg * L.dmg, true)) e.hits++; // only a hit that really lands counts
   if (e.mode === 'lunge' && e.attack === 'beam' && e.hits < L.hits && beamHits(e) && hurtPlayer(e.dmg * L.dmg)) e.hits++;
   if (e.mode === 'lunge' && e.attack === 'geyser') placeGeysers(e, L);
   if (e.mode === 'lunge' && e.attack === 'jet' && e.hits < L.hits && inLine({ x: e.x, y: e.y, ang: e.lungeAng, len: jetTip(e), wide: L.wide }, player) && hurtPlayer(e.dmg * L.dmg, true)) e.hits++;
-  return { speed: e.mode === 'lunge' && L.speed || 0, ang: e.lungeAng }; // the bosses' skills have no speed: it stands still, or flies (above)
+  return { speed: e.mode === 'lunge' && L.speed || 0, ang: e.lungeAng, look: e.mode === 'lunge' && e.attack === 'beam' ? beamAngle(e) : e.lungeAng }; // the bosses' skills have no speed: it stands still, or flies (above)
 }
-function bossFace(e) { // where Cindermane or Tidemaw looks: at you, but once its aim has locked, where the attack goes
+function bossFace(e) { // where Cindermane, Tidemaw or Gravewing looks: at you, but once its aim has locked, where the attack goes
+  if (e.attack === 'fists' && (e.mode === 'windup' || e.mode === 'lunge')) return e.lungeAng;
+  if (gone(e)) return e.face;
   if (e.mode === 'rest' || (e.mode === 'windup' && e.modeLeft <= attackRow(e).lock)) return e.face;
   if (e.mode === 'lunge' && e.attack === 'breath') return beamAngle(e);
   if (e.mode === 'lunge' && e.attack === 'jet') return e.lungeAng;
@@ -1536,8 +1727,9 @@ function hurtPlayer(dmg, big = false) { // every hit from a monster goes through
 // ---------- Spawning ----------
 const evolvedChance = () => arena && STAGE_EVOLVED[map] || EVOLVED_CHANCE; // this map's row
 const SEA_MONSTERS = [, ['drizzlet', 'skimpup'], ['drizzlet', 'skimpup', 'lumibell'], ['drizzlet', 'skimpup', 'lumibell', 'reefling'], ['drizzlet', 'skimpup']]; // the Sea arena's own, per stage (the last one is the boss)
+const AIR_MONSTERS = [, ['gustling', 'tumblit'], ['gustling', 'tumblit', 'galewyrm'], ['gustling', 'tumblit', 'galewyrm', 'voltusk'], ['gustling', 'tumblit']]; // the Air arena's own
 function pickSpawnSpecies() {
-  const home = random() < HOME_CHANCE, base = home && arena?.sea ? pick(SEA_MONSTERS[wave]) : baseOf(home ? MAPS[map].type : pick(TYPES));
+  const home = random() < HOME_CHANCE, own = arena?.sea ? SEA_MONSTERS : arena?.air ? AIR_MONSTERS : null, base = home && own ? pick(own[wave]) : baseOf(home ? MAPS[map].type : pick(TYPES));
   return random() < evolvedChance()[wave] ? SPECIES[base].evolvesTo : base;
 }
 
@@ -1547,8 +1739,8 @@ function spawnPair(id) { // Lumibells come two by two, side by side; the second 
   a.mate = b; b.mate = a;
 }
 
-function spawnMini() { // a stage's mini-boss: big and tough, with its own health bar; a Gloamlure at the Sea, elsewhere evolved on maps that have evolved monsters
-  const id = arena?.sea ? 'gloamlure' : pickSpawnSpecies(), e = spawnEnemy(evolvedChance().some(c => c > 0) && SPECIES[id].evolvesTo || id);
+function spawnMini() { // a stage's mini-boss: big and tough, with its own health bar; a Gloamlure at the Sea, a Skyrend in the Air, elsewhere evolved on maps that have evolved monsters
+  const id = arena?.sea ? 'gloamlure' : arena?.air ? 'skyrend' : pickSpawnSpecies(), e = spawnEnemy(evolvedChance().some(c => c > 0) && SPECIES[id].evolvesTo || id);
   e.mini = true; e.hp = e.maxHp = SPECIES[e.id].hp * (1 + time / 90) * MINI.hp * MAPS[map].tough;
   e.r *= MINI.r; e.dmg *= MINI.dmg; e.speed = MINI.speed;
   showBanner(`A huge ${SPECIES[e.id].name} is coming!`); sfx('growl', 0.5);
@@ -1566,9 +1758,9 @@ function spawnEnemy(id, isBoss = false) {
               speed: isBoss ? 45 : (rand(55, 85) + time / 10) * (wave === 1 ? WAVE1_SPEED : 1) * PACE[s.type],
               dmg: isBoss ? 20 + time / 8 : (arena?.sea ? SEA_HIT : 1) * (8 + time / (arena ? HIT_GROWS.arena : HIT_GROWS.open)), flash: 0, kx: 0, ky: 0, slowUntil: 0, slowBy: 1, stunUntil: -9,
               mode: 'chase', attack: 'leap', called: false, modeLeft: 0, lungeCd: rand(0, 1.5), lungeAng: 0, trail: 0, side: random() < 0.5 ? 1 : -1, phase: Math.random() * 6,
-              last: '', raged: false, face: 0, pace: 0, walked: 0, fromX: 0, fromY: 0, tx: 0, ty: 0, hits: 0, // only for a boss with its own row (hits: also a slide and a beam): last skill, past half health, where it looks, how fast and far it walked, where a leap starts and lands, how often this breath has hurt you
+              row: 0, last: '', raged: false, face: 0, pace: 0, walked: 0, fromX: 0, fromY: 0, tx: 0, ty: 0, hits: 0, // row: which way its picture looks; the rest is only for a boss with its own row (pace and walked: every monster; hits: also a slide and a beam): last skill, past half health, where it looks, how fast and far it walked, where a leap starts and lands, how often this breath has hurt you
               gap: 0, placed: 0, cast: null, // Tidemaw: where its wave stays open, how many circles it has made, how many hits this chain has left
-              again: false, dizzy: false, mate: null }; // a slide: this is the second one, it missed or hit a rock; a Lumibell's partner
+              again: false, dizzy: false, mate: null, plan: null }; // plan: what the Air's monsters show in their warning; a slide: this is the second one, it missed or hit a rock; a Lumibell's partner
   enemies.push(e);
   return e;
 }
@@ -1653,7 +1845,7 @@ function update(dt) {
     if (z.follow) { z.x = player.x; z.y = player.y; } else { z.x += (z.vx || 0) * dt; z.y += (z.vy || 0) * dt; }
     if (z.pull) for (const e of enemies) {
       if (e.boss || !circlesHit(z, e)) continue;
-      const d = Math.hypot(z.x - e.x, z.y - e.y) || 1, pull = z.pull * (1 + ORB.air * orbLevel(z.type, z, 'air'));
+      const d = Math.hypot(z.x - e.x, z.y - e.y) || 1, pull = z.pull * (1 + ORB.air[orbLevel(z.type, z, 'air')]);
       e.x += (z.x - e.x) / d * pull * dt; e.y += (z.y - e.y) / d * pull * dt;
     }
     if ((z.tick -= dt) > 0) continue;
@@ -1680,7 +1872,7 @@ function update(dt) {
     let target = null, best = Infinity;
     for (const e of enemies) {
       const d = Math.hypot(e.x - player.x, e.y - player.y) - e.r; // to its edge, so the big boss counts as in range early
-      if (d < range && d < best) { best = d; target = e; }
+      if (d < range && d < best && !gone(e)) { best = d; target = e; }
     }
     if (!target) continue;
     m.cdLeft = s.cd * stats.haste;
@@ -1703,7 +1895,7 @@ function update(dt) {
     if (p.style.fx === 'fireball' && Math.random() < 0.5) burst(p.x, p.y, CHIPS.fire, 1, 30, 0.25); // ember trail
     if (!p.style.fx && Math.random() < 0.35) burst(p.x, p.y, CHIPS[p.type], 1, 22, 0.35); // magic dust drifts off basic shots
     for (const e of enemies) {
-      if (e.hp <= 0 || p.hit.has(e) || !circlesHit(p, e)) continue;
+      if (e.hp <= 0 || p.hit.has(e) || gone(e) || !circlesHit(p, e)) continue;
       p.hit.add(e);
       hitEnemy(e, p.dmg, p);
       if (!p.style.knockback && !e.boss) { const v = Math.hypot(p.vx, p.vy); e.kx += p.vx / v * player.cls.push; e.ky += p.vy / v * player.cls.push; }
@@ -1729,7 +1921,7 @@ function update(dt) {
     if (e.hp <= 0 || calm) continue; // in the quiet they only stand there, until they fall
     const stunned = time < e.stunUntil; // earth stun: it can still be pushed, but it doesn't walk, lunge or hurt you
     const slow = stunned ? 0 : time < e.slowUntil ? e.slowBy : 1; // water slow: it walks, winds up and lunges in slow motion
-    let { speed, ang: a } = attackStep(e, dt * slow);
+    let { speed, ang: a, look = a } = attackStep(e, dt * slow);
     speed *= slow; const fromX = e.x, fromY = e.y;
     if (exit && e.mode === 'chase') speed *= SWARM.speed;
     if (e.mode === 'chase' && inWater(e)) speed *= SPECIES[e.id].type === 'water' ? SPECIES[e.id].swim || SHALLOW_WATER_BOOST : arena ? SHALLOW_SLOW : 1; // only its walk: a leap goes as far as its warning shows
@@ -1743,6 +1935,7 @@ function update(dt) {
     }
     e.kx -= e.kx * Math.min(1, 6 * dt); e.ky -= e.ky * Math.min(1, 6 * dt); // air knockback fades out
     if (wind.left > 0) { e.x += wind.vx * dt; e.y += wind.vy * dt; }
+    if (rolling(e)) rollOn(e); // nothing pushes it off its path
     if (MAPS[map].pool === 'rock') pushOutOfRocks(e);
     const sliding = e.mode === 'lunge' && e.attack === 'slide';
     if (sliding) { // never past the end of the lane you were shown, however far it moves in one picture
@@ -1750,12 +1943,16 @@ function update(dt) {
       if (over > 0) { e.x -= ux * over; e.y -= uy * over; }
       if (arena && ((over >= 0 && e.lane < v * t) || touchesSolid(arena, e.x, e.y, e.r))) bump(e);
     }
-    if (arena && !inAir(e)) pushOutOfSolid(arena, e, arena.air ? Math.min(e.r, SLIM) : e.r); // enemies walk round walls and landmarks, but straight over lava
+    if (arena && !inAir(e) && !bossRow(e)?.flies) pushOutOfSolid(arena, e, arena.air ? Math.min(e.r, SLIM) : e.r); // enemies walk round walls and landmarks, but straight over lava
     if (walks && !inAir(e) && overSky(e)) { if (!forced && !blown) { e.x = fromX; e.y = fromY; } else { fallOff(e); if (e.hp <= 0) continue; } }
     if (bossRow(e)) { e.pace = speed; e.walked += Math.hypot(e.x - fromX, e.y - fromY); e.face = bossFace(e); } // for its picture
-    if (stunned || e.dizzy || inAir(e) || (e.attack === 'slide' && e.mode !== 'chase' && e.hits) || !circlesHit(e, player)) continue; // one slide hurts you once, also while it rests on top of you
+    else { // for its picture too: only its own steps count, not a push, and not walking against a wall
+      const step = Math.min(Math.hypot(e.x - fromX, e.y - fromY), speed * dt); e.pace = step / dt; e.walked += step;
+      if (!stunned) e.row = walkTurn(e.row, Math.cos(look), Math.sin(look));
+    }
+    if (stunned || e.dizzy || inAir(e) || ((e.attack === 'slide' || e.attack === 'roll') && e.mode !== 'chase' && e.hits) || !circlesHit(rolling(e) ? { x: e.x, y: e.y, r: ATTACKS.roll.wide / 2 } : e, player)) continue; // one slide or roll hurts you once, also while it rests on top of you
     if (!hurtPlayer(e.dmg, e.boss)) continue;
-    if (sliding) e.hits++;
+    if (sliding || rolling(e)) e.hits++;
     if (e.mode === 'lunge' && e.attack === 'swoop' && isEvolved(e)) { player.kx = Math.cos(e.lungeAng) * GALE_PUSH; player.ky = Math.sin(e.lungeAng) * GALE_PUSH; }
   }
   moveSharks(dt);
@@ -1787,6 +1984,7 @@ function update(dt) {
 // Deals damage through the type chart and applies the shot's element effect.
 const orbLevel = (type, style, el) => type === el || style.also === el ? orbs[el] : 0; // how far this attack's element el is upgraded; 0 if it hasn't got that element
 function hitEnemy(e, baseDmg, p) {
+  if (gone(e)) return;
   const lv = el => orbLevel(p.type, p.style, el), often = p.style.dps ? 0.25 : 1; // a zone hits 4 times a second, so each hit pushes less
   const mult = typeMult(p.type, SPECIES[e.id].type);
   const dmg = baseDmg * mult * (1 + ORB.fire * lv('fire'));
@@ -1794,7 +1992,7 @@ function hitEnemy(e, baseDmg, p) {
   addText(e.x, e.y - e.r, Math.round(dmg), mult > 1 ? '#fc3' : mult < 1 ? '#888' : '#fff', 0.6);
   const slowBy = (p.style.slow || 1) * (1 - ORB.water * lv('water')); // 1 = full speed
   if (slowBy < 1 && (time >= e.slowUntil || slowBy <= e.slowBy)) { e.slowUntil = time + (p.style.slowTime || ORB.slowTime); e.slowBy = slowBy; } // a weak slow doesn't undo a stronger one
-  const push = p.style.pull ? 0 : p.style.knockback ? p.style.knockback * (1 + ORB.air * lv('air')) : ORB.push * lv('air') * often;
+  const push = p.style.pull ? 0 : p.style.knockback ? p.style.knockback * (1 + ORB.air[lv('air')]) : ORB.push * ORB.air[lv('air')] * often;
   if (push && !e.boss) {
     const v = Math.hypot(p.vx, p.vy);
     e.kx += p.vx / v * push; e.ky += p.vy / v * push;
@@ -1808,7 +2006,7 @@ function stopLunge(e) { if (e.mode === 'windup') { e.mode = 'chase'; e.lungeCd =
 
 function deathLook(e, p) { // the body is thrown back and breaks up, and leaves a burnt mark on the ground
   const big = e.boss || !SPECIES[e.id].evolvesTo, v = Math.hypot(p.vx, p.vy) || 1;
-  effects.push({ ghost: e.id, pic: bossRow(e) && bossPic(e), x: e.x, y: e.y, r: e.r, vx: p.vx / v * 150, vy: p.vy / v * 150, life: 0.22, max: 0.22 });
+  effects.push({ ghost: e.id, row: e.row, pic: bossRow(e) && bossPic(e), x: e.x, y: e.y, r: e.r, vx: p.vx / v * 150, vy: p.vy / v * 150, life: 0.22, max: 0.22 });
   effects.push({ flash: TYPE_COLOR[SPECIES[e.id].type], x: e.x, y: e.y, r: e.r * 4, life: 0.12, max: 0.12 });
   burst(e.x, e.y, CHIPS[SPECIES[e.id].type], e.boss ? 60 : big ? 22 : 12, big ? 300 : 220, 0.5);
   marks.push({ x: e.x, y: e.y + e.r * 0.6, r: e.r * 1.3, turn: Math.random() * 6, at: time });
@@ -1851,8 +2049,8 @@ function draw() {
   ctx.scale(zoom, zoom);
 
   const lens = { x: cam.x, y: cam.y, w: W / zoom, h: H / zoom }; // what the 3D skills are looking at
-  for (const e of enemies) e.icy = time < e.slowUntil && e.slowBy <= 0.15;
-  const puffs = [...enemies.flatMap(breathPuffs), ...enemies.flatMap(jetPuffs), ...hazards.flatMap(wavePuffs)]; // the parts of the bosses' skills that fly
+  for (const e of enemies) e.icy = time < e.slowUntil && e.slowBy <= 0.15 && !gone(e);
+  const puffs = [...enemies.flatMap(breathPuffs), ...enemies.flatMap(jetPuffs), ...enemies.flatMap(gravePuffs), ...hazards.flatMap(wavePuffs)]; // the parts of the bosses' skills that fly
   const deep = typeof fx3d !== 'undefined' && fx3d.collect({ time, shots, zones, effects, enemies, puffs, calm: !strongFx }, lens); // false = no 3D: use the flat sprites
 
   if (room?.view) paintLookout(VW, VH);
@@ -1894,13 +2092,13 @@ function draw() {
     ctx.globalAlpha = 0.85; if (!drawFx(z.fx, time / FRAME, z.x, z.y, z.r * 2)) { ctx.globalAlpha = 0.25; circle(z.x, z.y, z.r, TYPE_COLOR[z.type]); }
   }
   ctx.globalAlpha = 1;
-  for (const e of enemies) if (e.mode === 'windup' || (e.mode === 'lunge' && (e.boss || e.attack === 'beam'))) drawWarning(e);
+  for (const e of enemies) if (e.mode === 'windup' || (e.mode === 'lunge' && (e.boss || e.attack === 'beam' || e.attack === 'roll'))) drawWarning(e);
   if (deep) { for (const l of fx3d.lights) glowAt(l.x, l.y, l.r, l.color, l.a * 0.55); fx3d.paint(ctx, 'back', lens); } // coloured light on the floor, shadows, and the far half of each skill
 
   // Everyone and every tall rock, sorted by where they stand: the lower on the screen, the nearer to you, the later drawn
   const standing = [{ y: player.y + 16, draw: () => drawPlayer(1) }];
   const shows = (e, edge) => Math.abs(e.x - cam.x) < VW / 2 + edge && Math.abs(e.y - cam.y) < VH / 2 + edge; // edge = how far its picture reaches from its middle
-  for (const e of enemies) if (shows(e, bossRow(e) ? 270 : 90)) { standing.push({ y: inAir(e) ? Infinity : bossRow(e) ? bossFoot(e) : e.y + e.r, draw: () => drawEnemy(e) }); glowAt(e.x, e.y + e.r, e.r * 2.6, TYPE_COLOR[SPECIES[e.id].type], 0.3); } // a faint glow at its feet shows its element
+  for (const e of enemies) if (shows(e, bossRow(e) ? 270 : 90)) { standing.push({ y: inAir(e) ? Infinity : bossRow(e) ? bossFoot(e) : e.y + e.r, draw: () => drawEnemy(e) }); if (!gone(e)) glowAt(e.x, e.y + e.r, e.r * 2.6, TYPE_COLOR[SPECIES[e.id].type], 0.3); } // a faint glow at its feet shows its element
   if (arena && !room?.view) standing.push(...arenaTops(VW, VH));
   standing.sort((a, b) => a.y - b.y);
   for (const o of standing) o.draw();
@@ -1915,7 +2113,7 @@ function draw() {
 
   // From here on things glow: they are drawn on top of the darkness
   for (const p of pickups) { if (p.coin) { drawCoin(p.x, p.y, p.v > 1 ? 7 : 5, time * 5 + p.x); continue; } glowAt(p.x, p.y, 16, p.v > 1 ? '#c6f' : '#7ef', 0.5); ctx.fillStyle = p.v > 1 ? '#e2a8ff' : '#b8f6ff'; ctx.beginPath(); ctx.moveTo(p.x, p.y - 5); ctx.lineTo(p.x + 3.5, p.y); ctx.lineTo(p.x, p.y + 5); ctx.lineTo(p.x - 3.5, p.y); ctx.fill(); }
-  for (const e of enemies) if (e.mode === 'windup' || e.mode === 'lunge') { if (SHOOTS.includes(e.attack)) drawMouth(e); if (e.attack === 'beam') drawBeam(e); if (e.attack === 'jet' && e.mode === 'lunge') drawJet(e); }
+  for (const e of enemies) if (e.mode === 'windup' || e.mode === 'lunge') { if (SHOOTS.includes(e.attack)) drawMouth(e); if (PLAN[e.attack]) drawThrow(e); if (e.attack === 'beam') drawBeam(e); if (e.attack === 'jet' && e.mode === 'lunge') drawJet(e); }
   for (const h of hazards) drawHazard(h);
   for (const s of foeShots) if (s.bubble) foeBubble(s.x, s.y, s.r); else { glowAt(s.x, s.y, s.r * 3.5, '#ff4030', 0.45); foeBall(s.x, s.y, s.r); }
   for (const p of shots) { // skill shots use their sprite, turned the way they fly; basic shots look the way the class says
@@ -1934,8 +2132,8 @@ function draw() {
     if (f.ghost) { // the dying body: a bright shape thrown back, stretching and fading
       const age = f.max - f.life;
       if (f.pic) { ctx.globalAlpha = left; drawFrame(tintFrame(f.pic, '#ffe9c8'), f.x + f.vx * age, f.y + f.vy * age + f.r * 0.6, 1.3 - left * 0.3, left); continue; }
-      const img = tinted(f.ghost, '#ffe9c8'), w = f.r * 3.4;
-      if (img) { ctx.globalAlpha = left; ctx.drawImage(img, f.x + f.vx * age - w * (1.3 - left * 0.3) / 2, f.y + f.vy * age - w * left / 2, w * (1.3 - left * 0.3), w * left); }
+      const size = f.r * 3.4, w = size * (1.3 - left * 0.3), h = size * left;
+      ctx.globalAlpha = left; drawMonster(f.ghost, '#ffe9c8', f.row, 0, f.x + f.vx * age - w / 2, f.y + f.vy * age - h / 2, w, h);
       continue;
     }
     if (!f.fx) { // shockwave ring: grows fast then slows down (ease-out) while it fades
@@ -1995,7 +2193,7 @@ function drawLight(VW, VH, pools, deep) {
   g.globalCompositeOperation = 'lighter';
   const lamp = (x, y, r, color, a) => { g.globalAlpha = Math.min(1, a); g.drawImage(glowPic(color), (x - r - x0) / K, (y - r - y0) / K, r * 2 / K, r * 2 / K); };
   lamp(player.x, player.y, 330, '#fff', 0.5); lamp(player.x, player.y, 170, '#ffe9cf', 0.4);
-  for (const e of enemies) lamp(e.x, e.y, e.r * 5, '#fff', 0.4); // so you can always read what is coming
+  for (const e of enemies) if (!gone(e)) lamp(e.x, e.y, e.r * 5, '#fff', 0.4); // so you can always read what is coming
   for (const e of enemies) if (e.id === 'gloamlure') { // its lantern is what you see first in the dark
     const at = lantern(e); lamp(at.x, at.y, e.r * 5, '#ffd08a', 0.8);
     if (e.attack === 'beam' && e.mode === 'lunge') { const a = beamAngle(e), far = fireReach(e, a); for (let d = 0; d < far; d += 60) lamp(e.x + Math.cos(a) * d, e.y + Math.sin(a) * d, 80, '#ffe9b0', 0.7); }
@@ -2005,11 +2203,13 @@ function drawLight(VW, VH, pools, deep) {
   if (boss && bossRow(boss) && enemies.includes(boss)) {
     if (boss.attack === 'breath' && boss.mode === 'lunge') { const m = bossMouth(boss); lamp(m.x, m.y, 260, '#ffa050', 1); }
     if (boss.attack === 'jet' && boss.mode === 'lunge') for (let d = 60, far = jetTip(boss); d < far; d += 70) lamp(boss.x + Math.cos(boss.lungeAng) * d, boss.y + Math.sin(boss.lungeAng) * d, 110, '#9fefff', 0.6);
-    if (boss.raged) lamp(boss.x, bossFoot(boss) - 40, 200, bossRow(boss).tint?.glow || '#ff4a1a', 0.7 + 0.15 * Math.sin(time * 5)); // the cracks in its body
+    if (boss.blow) lamp(boss.blow.x, boss.blow.y, boss.blow.r * 1.5, '#c9a0ff', 0.55);
+    if (boss.attack === 'sun' && boss.mode === 'windup') lamp(boss.x + Math.cos(boss.lungeAng) * 100, boss.y + Math.sin(boss.lungeAng) * 100, 170, '#c9a0ff', 0.7);
+    if (boss.raged && !gone(boss)) lamp(boss.x, bossFoot(boss) - 40, 200, bossRow(boss).tint?.glow || '#ff4a1a', 0.7 + 0.15 * Math.sin(time * 5)); // the cracks in its body
   }
   const fin = bigFin(); if (fin) lamp(fin.x, fin.y - 20, 150, '#8fd8ff', 0.75 * fin.up);
   for (const p of hazards.flatMap(wavePuffs)) lamp(p.x, p.y, 70, '#9fefff', 0.35);
-  for (const h of hazards) if (h.kind === 'line') for (let d = 30; d < h.len; d += 70) lamp(h.x + Math.cos(h.ang) * d, h.y + Math.sin(h.ang) * d, 80, '#9fefff', 0.45); else if (h.kind === 'geyser' || h.kind === 'tide') lamp(h.x, h.y, (h.column || h).r * 1.6, '#9fefff', 0.5);
+  for (const h of hazards) if (AIR_HAZARDS.includes(h.kind)) airLamps(h, lamp); else if (h.kind === 'sun') lamp(h.x, h.y, 230, '#c9a0ff', 0.8); else if (h.kind === 'line') for (let d = 30; d < h.len; d += 70) lamp(h.x + Math.cos(h.ang) * d, h.y + Math.sin(h.ang) * d, 80, '#9fefff', 0.45); else if (h.kind === 'geyser' || h.kind === 'tide') lamp(h.x, h.y, (h.column || h).r * 1.6, '#9fefff', 0.5);
   else h.kind === 'fire' ? lamp(h.x, h.y, 60, '#ff8a40', 0.5 * Math.min(1, h.life)) : lamp(h.x, h.y, h.r * 1.4, '#ffb070', 0.45);
   for (const s of foeShots) lamp(s.x, s.y, 80, '#ff9a90', 0.5);
   for (const z of zones) lamp(z.x, z.y, z.r * 1.8, TYPE_COLOR[z.type], 0.6);
@@ -2395,8 +2595,8 @@ function drawBridge(b, art) {
   }
 }
 function drawFaller(f) { // a monster on its way down: it sinks, shrinks and fades
-  const u = Math.min(1, f.t), size = f.r * 3.4 * (1 - u * 0.5), img = SPRITES[f.id]; if (!img) return;
-  ctx.save(); ctx.globalAlpha = 1 - u; ctx.translate(f.x, f.y + u * u * 170); ctx.rotate(u * 1.2); ctx.drawImage(img, -size / 2, -size / 2, size, size); ctx.restore();
+  const u = Math.min(1, f.t), size = f.r * 3.4 * (1 - u * 0.5);
+  ctx.save(); ctx.globalAlpha = 1 - u; ctx.translate(f.x, f.y + u * u * 170); ctx.rotate(u * 1.2); drawMonster(f.id, '', f.row, 0, -size / 2, -size / 2, size, size); ctx.restore();
 }
 function drawAirFloor(VW, VH) { // from the bottom up: sky, clouds, what falls behind an island, islands, bridges
   const art = airArt(arena), x0 = cam.x - VW / 2 - 10, y0 = cam.y - VH / 2 - 10, w = VW + 20, h = VH + 20;
@@ -2431,7 +2631,8 @@ function drawFireBowl(x, y) {
   for (const [w, h, color] of [[8, 24, '#ff7a30'], [5, 17, '#ffc050'], [2.5, 10, '#fff2c0']]) { const s = Math.sin(time * 11 + x + w) * 2; poly(ctx, color, [x - w, y - 28], [x - w * 0.7 + s * 0.4, y - 28 - h * 0.5], [x + s, y - 28 - h - s], [x + w * 0.7 + s * 0.4, y - 28 - h * 0.5], [x + w, y - 28]); }
 }
 function airTops() { // pillars, banners and fire bowls, as things to sort among the creatures
-  const art = airArt(arena), out = [];
+  const art = airArt(arena), out = [], over = bigWings();
+  if (over) out.push({ y: -Infinity, draw: () => wingShadow(over.x, over.y, 1.9, 0.45, over.ang) });
   for (const p of art.pillars) if (nearView(p, 80)) out.push({ y: p.y, draw: () => drawPillar(p) });
   for (const [x, y] of AIR_BANNERS) if (nearView({ x, y }, 80)) out.push({ y, draw: () => drawBanner(x, y) });
   for (const q of art.fires) if (nearView(q, 80)) out.push({ y: q.y, draw: () => drawFireBowl(q.x, q.y) });
@@ -2786,10 +2987,14 @@ function lantern(e) { return { x: e.x, y: e.y + e.r * (1.15 - 3.4 * 0.89) }; } /
 function drawWarning(e) { // what a monster is about to do; it fills up as the attack gets close
   if (SHOOTS.includes(e.attack)) return; // its mouth glows instead: drawMouth
   if (e.attack === 'beam') return warnBeam(e);
+  if (PLAN[e.attack]) return e.plan && warnPlan(e);
   if (e.attack === 'breath') return warnBreath(e);
   if (e.attack === 'pounce') { // full when it lands, so it keeps filling while it flies
     const { windup, time, r } = attackRow(e); return warnCircle(e.tx, e.ty, r, 1 - (e.modeLeft + (inAir(e) ? 0 : time)) / (windup + time));
   }
+  if (e.attack === 'fists') return warnFists(e);
+  if (e.attack === 'sun') return drawDarkBall(e.x + Math.cos(e.lungeAng) * attackRow(e).far, e.y + Math.sin(e.lungeAng) * attackRow(e).far, 26 * (1 - e.modeLeft / attackRow(e).windup));
+  if (e.attack === 'sky') return e.blow && warnLanding(e);
   if (e.attack === 'geyser') return; // its circles lie on the ground: drawHazard
   if (e.attack === 'jet') return warnLine({ x: e.x, y: e.y, ang: e.lungeAng, len: jetReach(e), wide: attackRow(e).wide }, e.mode === 'lunge' ? 1 : 1 - e.modeLeft / attackRow(e).windup);
   if (e.attack === 'tide') return warnTide({ x: e.tx, y: e.ty, r: attackRow(e).r, gap: e.gap, half: attackRow(e).gap, column: attackRow(e).column }, 0);
@@ -2807,6 +3012,76 @@ function drawWarning(e) { // what a monster is about to do; it fills up as the a
   ctx.fillStyle = 'rgba(255,40,20,.16)'; ctx.fillRect(0, -e.r, len, e.r * 2);
   ctx.fillStyle = 'rgba(255,60,25,.28)'; ctx.fillRect(0, -e.r, len * k, e.r * 2);
   ctx.restore();
+}
+
+// ---------- The Air monsters' attacks: their warnings and what they throw ----------
+function strip(at, wide, color, from = 0, to = 1) { // a bent path as wide as what comes along it, or only a part of it
+  const a = Math.max(0, Math.floor(from * (at.length - 1))), b = Math.min(at.length - 1, Math.ceil(to * (at.length - 1))); if (b <= a) return;
+  ctx.strokeStyle = color; ctx.lineWidth = wide; ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(...at[a]);
+  for (let i = a + 1; i <= b; i++) ctx.lineTo(...at[i]);
+  ctx.stroke(); ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+}
+function warnPath(at, wide, from, k) { // the whole path, filling up from its start until the attack comes (k = 1)
+  strip(at, wide, 'rgba(255,40,20,.24)', from); strip(at, wide - 8, 'rgba(255,90,40,.3)', from, k);
+}
+function warnPlan(e) { // e.plan is what will come; the hit areas are made from the same numbers
+  const L = ATTACKS[e.attack], k = e.mode === 'windup' ? 1 - e.modeLeft / (e.again ? L.again : L.windup) : 1;
+  if (e.attack === 'roll') { const { at, len } = e.plan; return warnPath(at, L.wide, rolling(e) && len ? 1 - e.modeLeft * L.pace / len : 0, k); }
+  if (e.attack === 'twin') { for (const path of e.plan.paths) warnPath(path, L.r * 2, 0, k); return; }
+  if (e.attack === 'storm') return warnStorm(e.plan, k * L.windup / (L.windup + L.fly));
+  for (const o of e.plan.spots) warnCircle(o.x, o.y, L.r, k);
+}
+function warnStorm(h, k) { // where the ball comes down, and the four arms along which the small storms will run
+  const L = ATTACKS.storm;
+  for (let i = 0; i < 4; i++) warnLine({ x: h.x, y: h.y, ang: h.turn + i * Math.PI / 2, len: L.arms + L.wide / 2, wide: L.wide }, k);
+  warnCircle(h.x, h.y, L.r, k);
+}
+function zigzag(ax, ay, bx, by, lines) { // lightning from a to b: it jumps to another shape many times a second, but never uses random()
+  const n = Math.max(2, Math.round(Math.hypot(bx - ax, by - ay) / 18)), beat = Math.floor(time * 24), pts = [];
+  for (let i = 0; i <= n; i++) { const j = i && i < n ? Math.sin(i * 12.9 + beat * 7.7 + ax) * 11 : 0; pts.push([ax + (bx - ax) * i / n + j * 0.6, ay + (by - ay) * i / n + j]); }
+  for (const [wide, color] of lines) strip(pts, wide, color);
+}
+const BOLT_LINES = [[14, 'rgba(255,220,90,.35)'], [6, '#ffe36b'], [2.5, '#fffbe6']];
+function drawWhirl(x, y, r) { // a small whirlwind; (x, y) is its foot
+  ctx.globalAlpha = 0.35; ctx.fillStyle = '#141030'; ctx.beginPath(); ctx.ellipse(x, y + 6, r, r * 0.45, 0, 0, 7); ctx.fill(); ctx.globalAlpha = 1; ctx.lineWidth = 4;
+  for (let i = 0; i < 6; i++) {
+    const w = r * (0.35 + i * 0.16), a = time * 11 + i; ctx.strokeStyle = i % 2 ? '#e9fff4' : '#7cc9b4';
+    ctx.beginPath(); ctx.ellipse(x + Math.sin(time * 9 + i) * 3, y + 4 - i * 9, w, w * 0.4, 0, a, a + 4.4); ctx.stroke();
+  }
+}
+function drawSpear(x, y, tilt = 0) { // stuck in the ground at (x, y)
+  const top = [x - 16 - tilt * 30, y - 52]; strip([[x, y], top], 6, '#5b4152'); strip([[x, y], top], 3, '#d6b27c');
+  ctx.fillStyle = '#ffe98a'; ctx.beginPath(); ctx.moveTo(x + 3, y + 5); ctx.lineTo(x - 8, y - 12); ctx.lineTo(x + 2, y - 14); ctx.fill();
+}
+function drawStorm(x, y, r) { // a ball of dark cloud with sparks in it
+  glowAt(x, y, r * 2.4, '#8a7aff', 0.5); circle(x, y, r, '#5a4fa8'); circle(x - r * 0.2, y - r * 0.2, r * 0.6, '#a99cff');
+  for (let i = 0; i < 3; i++) { const a = time * 7 + i * 2.1, at = (d, t) => [x + Math.cos(t) * r * d, y + Math.sin(t) * r * d]; strip([at(0.3, a), at(0.8, a + 0.4), at(1.3, a)], 2, '#fff6b0'); }
+}
+function drawThrow(e) { // what it is about to throw: the spears on their way down, or Skyrend's growing ball
+  if (!e.plan || e.mode !== 'windup') return; const L = ATTACKS[e.attack], k = 1 - e.modeLeft / L.windup;
+  if (e.attack === 'storm') drawStorm(e.x, e.y - 30, 10 + 14 * k);
+  if (e.attack === 'spears' && k > 0.55) { const u = (1 - k) / 0.45; for (const o of e.plan.spots) drawSpear(o.x - u * 90, o.y - u * 320, 0.1); }
+}
+function drawAirHazard(h) {
+  const done = Math.max(0, Math.min(1, 1 - h.life / h.max));
+  if (h.kind === 'whirl') { strip(h.path, h.r * 2, 'rgba(255,40,20,.2)', done); drawWhirl(h.x, h.y + 8, h.r); }
+  else if (h.kind === 'bolt') {
+    const { glow, flash } = ATTACKS.spears, k = Math.min(1, (h.max - h.life) / glow), on = h.life <= flash;
+    ctx.globalAlpha = on ? h.life / flash : 1; for (const s of boltSides(h.spots)) warnLine(s, k); ctx.globalAlpha = 1;
+    for (const o of h.spots) { glowAt(o.x, o.y, 26 + 14 * k, '#ffe36b', 0.3 + 0.4 * k); drawSpear(o.x, o.y); }
+    for (const s of boltSides(h.spots)) { const bx = s.x + Math.cos(s.ang) * s.len, by = s.y + Math.sin(s.ang) * s.len; zigzag(s.x, s.y - 6, bx, by - 6, on ? BOLT_LINES : [[1.5, `rgba(255,236,150,${0.25 + 0.5 * k})`]]); }
+  } else if (h.kind === 'ball') {
+    const L = ATTACKS.storm; warnStorm(h, (L.windup + done * L.fly) / (L.windup + L.fly)); drawStorm(h.x0 + (h.x - h.x0) * done, h.y0 + (h.y - h.y0) * done - Math.sin(done * Math.PI) * 90, 24);
+  } else {
+    const L = ATTACKS.storm, out = done * L.arms;
+    for (const o of stormArms(h, out)) { ctx.fillStyle = 'rgba(255,40,20,.24)'; ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(Math.atan2(o.y - h.y, o.x - h.x)); ctx.fillRect(0, -L.wide / 2, L.arms + L.wide / 2 - out, L.wide); ctx.restore(); drawStorm(o.x, o.y, 15); }
+  }
+}
+function airLamps(h, lamp) { // the light of one of them in the dark
+  if (h.kind === 'whirl') lamp(h.x, h.y - 10, 60, '#bff5e2', 0.4);
+  else if (h.kind === 'bolt') for (const s of boltSides(h.spots)) for (let d = 0; d <= s.len; d += 60) lamp(s.x + Math.cos(s.ang) * d, s.y + Math.sin(s.ang) * d, 80, '#ffe9a0', h.life <= ATTACKS.spears.flash ? 0.7 : 0.35);
+  else if (h.kind === 'ball') { const u = 1 - h.life / h.max; lamp(h.x0 + (h.x - h.x0) * u, h.y0 + (h.y - h.y0) * u, 130, '#b0a4ff', 0.6); }
+  else for (const o of stormArms(h, (1 - h.life / h.max) * ATTACKS.storm.arms)) lamp(o.x, o.y, 80, '#b0a4ff', 0.6);
 }
 
 function warnLine(h, k) { // Tide Cutter: all the ground it hits; it fills from the middle to both sides
@@ -2860,7 +3135,55 @@ function drawBigFin(f) {
   const [row, flip] = faceRow(f.ang), img = SPRITES['boss/tidemaw_fin']; if (!img || f.up <= 0) return;
   ctx.globalAlpha = f.up; drawFrame({ img, x: Math.floor(time * 8) % 6 * 192, y: row * 192, flip, up: 0 }, f.x, f.y + 20, 1, 1); ctx.globalAlpha = 1;
 }
+// ---------- Gravewing: what its skills look like ----------
+function warnFists(e) { // the circle of its next blow; the breath fills it from the middle while it spreads
+  const b = e.blow; if (!b) return;
+  if (b.now) { ctx.strokeStyle = 'rgba(255,90,50,.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.stroke(); return circle(b.x, b.y, b.now, 'rgba(140,60,255,.3)'); }
+  const L = attackRow(e), t = e.mode === 'windup' ? L.windup - e.modeLeft : L.time - e.modeLeft - (b.n - 1) * L.gap;
+  warnCircle(b.x, b.y, b.r, Math.max(0, Math.min(1, t / b.wait)));
+}
+function gravePuffs(e) { return e.attack === 'fists' && e.mode === 'lunge' && e.blow?.now ? [{ look: 'graveburst', x: e.blow.x, y: e.blow.y, dx: 0, dy: 0, a: 0, r: e.blow.now, k: e.blow.now / e.blow.r, s: 3 }] : []; }
+function warnLanding(e) { // where it comes down: the circle, and its own shadow that grows in it
+  const { x, y, r } = e.blow, k = Math.max(0, Math.min(1, 1 - e.modeLeft / attackRow(e).wait));
+  warnCircle(x, y, r, k); wingShadow(x, y + 20, 0.5 + 0.5 * k, 0.25 + 0.4 * k, Math.PI / 2);
+}
+function wingShadow(x, y, size, alpha, ang) { // the shadow of its open wings on the ground
+  const img = SPRITES['boss/gravewing_fly'], [row, flip] = faceRow(ang); if (!img) return shadow(x, y, 90 * size);
+  ctx.globalAlpha = alpha; drawFrame(tintFrame({ img, x: Math.floor(time * 5) % 8 * 192, y: row * 192, flip, up: 0 }, '#0a0414'), x, y + 50 * size, size, size * 0.7); ctx.globalAlpha = 1;
+}
+function drawDarkBall(x, y, r) { // the dark sun: a black heart with a bright edge and violet rings that turn round it. It floats over its middle
+  if (r < 1) return; const up = y - 30;
+  glowAt(x, up, r * 3.4, '#a040ff', 0.55); circle(x, up, r, '#e6ccff'); circle(x, up, r * 0.88, '#0c0418');
+  ctx.lineWidth = 3; for (let i = 0; i < 3; i++) { ctx.strokeStyle = ['#7a35d8', '#a864ff', '#d3a6ff'][i]; ctx.beginPath(); ctx.ellipse(x, up, r * (1.35 + i * 0.2), r * (0.4 + i * 0.12), time * (2.2 - i * 0.5) + i * 2, 0, 5); ctx.stroke(); }
+}
+function drawSun(h) { // dotted ring: where it pulls. Red circle: where it bursts, once it stands still
+  const still = h.life <= h.still;
+  if (still) warnCircle(h.x, h.y, h.r, Math.max(0, Math.min(1, 1 - h.life / h.still)));
+  else {
+    ctx.save(); ctx.strokeStyle = 'rgba(200,150,255,.75)'; ctx.lineWidth = 3; ctx.setLineDash([7, 11]); ctx.beginPath(); ctx.arc(h.x, h.y, h.reach, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,90,50,.45)'; ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, 7); ctx.stroke(); // the burst, already shown thin
+    ctx.strokeStyle = 'rgba(200,150,255,.4)'; ctx.lineWidth = 2; ctx.beginPath(); // dust that falls into it: this way you are pulled
+    for (let i = 0; i < 28; i++) { const a = i * 2.4, d = h.reach * (1 - (time * 0.35 + i * 0.37) % 1), c = Math.cos(a), n = Math.sin(a); if (d < 45) continue; ctx.moveTo(h.x + c * d, h.y + n * d); ctx.lineTo(h.x + c * (d + 16), h.y + n * (d + 16)); }
+    ctx.stroke(); ctx.restore();
+  }
+  drawDarkBall(h.x, h.y, 26 + (still ? 5 * Math.sin(time * 30) : 0));
+}
+function drawRockfall(h) { // the circle, and at the end the rock itself, falling into it
+  warnCircle(h.x, h.y, h.r, Math.max(0, Math.min(1, 1 - h.life / h.max))); if (h.life > 0.35) return;
+  const y = h.y - Math.max(0, h.life) * 1700, r = h.r * 0.5, turn = h.x + time * 6;
+  const shape = (size, color) => { ctx.fillStyle = color; ctx.beginPath(); for (let i = 0; i < 7; i++) { const a = turn + i / 7 * Math.PI * 2, d = r * size * (i % 2 ? 1 : 0.82); ctx.lineTo(h.x + Math.cos(a) * d, y + Math.sin(a) * d); } ctx.fill(); };
+  shape(1.12, '#2b2833'); shape(1, '#787a84'); shape(0.55, '#a9aaa9');
+}
+function bigWings() { // stage 3 of the Air: something huge flies between you and the sun. Only a shadow: its place comes from the clock, and it never does anything
+  if (!arena?.air || room || wave !== 3) return null;
+  const EVERY = 13, LONG = 4, k = time % EVERY / LONG, n = Math.floor(time / EVERY); if (k > 1) return null;
+  const T = arena.tile, w = arena.cols * T, h = arena.rows * T, right = n % 2 ? -1 : 1, slope = (seaHash(n, 5) - 0.5) * 0.7; // it crosses the whole map, now from the left, now from the right
+  return { x: w / 2 + right * (k - 0.5) * (w + 700), y: h * (0.3 + 0.4 * seaHash(n, 6)) + slope * (k - 0.5) * w, ang: right > 0 ? 0 : Math.PI };
+}
 function drawHazard(h) {
+  if (h.kind === 'sun') return drawSun(h);
+  if (h.kind === 'rock') return drawRockfall(h);
+  if (AIR_HAZARDS.includes(h.kind)) return drawAirHazard(h);
   if (h.kind === 'geyser') { // bubbles rise faster and faster until it bursts
     const k = 1 - h.life / h.max; warnCircle(h.x, h.y, h.r, k);
     for (let i = 0; i < 9; i++) { const a = i * 2.4 + h.x, d = h.r * 0.85 * Math.sqrt((i + 0.5) / 9), t = (time * (1.5 + 2 * k) + i * 0.37) % 1; ctx.globalAlpha = (1 - t) * (0.4 + 0.6 * k); circle(h.x + Math.cos(a) * d, h.y + Math.sin(a) * d - t * 14 * k, 2 + 5 * t, '#c9f6ff'); }
@@ -2916,6 +3239,28 @@ function tidePose(e) { // Tidemaw's: which move, and which frame of it
   if (e.mode === 'rest' && e.attack === 'geyser' && L.rest - e.modeLeft < 0.3) return ['slap' + sea, 4];
   return still;
 }
+function wingPose(e) { // Gravewing's: which move, and which frame of it
+  const L = attackRow(e), spent = total => Math.max(0, total - e.modeLeft), fps = name => Math.floor(time * AIR_POSES[name][1]) % AIR_POSES[name][0];
+  const cry = t => ['roar', t < 0.45 ? Math.floor(t * 6) : 3 + Math.floor(t * 12) % 2];
+  if (e.mode === 'roar') return cry(spent(bossRow(e).roar));
+  if (e.mode === 'chase') return e.pace > 0 ? ['fly', fps('fly')] : ['idle', fps('idle')];
+  if (e.attack === 'fists' && e.mode !== 'rest') {
+    const t = e.mode === 'windup' ? spent(L.windup) - L.windup : spent(L.time), other = (e.side > 0) !== faceRow(e.face)[1]; // t = 0: the first fist lands. other: the other arm goes first
+    if (t < L.gap + 0.15) { const second = t >= 0.15, down = second ? t >= L.gap - 0.08 : t >= -0.1; return ['punch', second !== other ? (down ? 4 : 3) : down ? 2 : t < -0.45 ? 0 : 1]; }
+    const start = L.gap + L.breath.wait; return ['breath', t < start ? Math.min(2, Math.floor((t - L.gap - 0.15) * 4)) : 3 + Math.floor(t * 10) % 3];
+  }
+  if (e.attack === 'sun' && e.mode === 'windup') return ['sun', Math.min(4, Math.floor(spent(L.windup) * 4.2))];
+  if (e.attack === 'sun' && spent(L.rest) < 0.4) return ['sun', 5];
+  if (e.attack === 'sky') {
+    const t = e.mode === 'windup' ? spent(L.windup) : e.mode === 'lunge' ? spent(L.time) : spent(L.rest);
+    if (e.mode === 'windup') return cry(t);
+    if (e.mode === 'lunge') return e.modeLeft < DROP ? ['land', 0] : ['rise', t < 0.15 ? 0 : t < 0.3 ? 1 : 2 + Math.floor(t * 12) % 2];
+    return ['land', t < 0.2 ? 1 : 2 + Math.floor(t * 1.6) % 2];
+  }
+  return ['idle', fps('idle')];
+}
+const DROP = 0.2, OUT_OF_SIGHT = 900; // it falls for the last DROP seconds; this many px up you can't see it any more
+const skyUp = e => !gone(e) ? 0 : e.modeLeft < DROP ? Math.max(0, e.modeLeft) * 3000 : Math.min(OUT_OF_SIGHT, Math.max(0, attackRow(e).time - e.modeLeft - 0.3) * 1300); // how high it is
 function bossPose(e) { // which move, and which frame of it
   if (bossRow(e).pose) return bossRow(e).pose(e);
   const L = attackRow(e), move = e.mode === 'roar' || e.attack === 'quake' ? 'rage' : e.attack === 'breath' ? 'breath' : 'land';
@@ -2934,7 +3279,7 @@ function bossPose(e) { // which move, and which frame of it
 function bossPic(e) { // the piece of its sheet to draw now; undefined while the sheet isn't loaded
   const [move, frame] = bossPose(e), [row, flip] = faceRow(e.face), img = SPRITES[`${bossRow(e).art}_${move}`];
   const k = inAir(e) ? 1 - e.modeLeft / attackRow(e).time : 0; // how far along its leap
-  return img && { img, x: frame * 192, y: row * 192, flip, up: 70 * 4 * k * (1 - k) }; // up = how high it flies
+  return img && { img, x: frame * 192, y: row * 192, flip, up: gone(e) ? skyUp(e) : 70 * 4 * k * (1 - k) }; // up = how high it flies
 }
 const bossFoot = e => e.y + e.r * 0.6; // the line it stands on
 const MOUTH = [[0, 25], [39, 14], [60, -6], [48, -28], [0, -43]]; // where its mouth is while it breathes fire, for each row of the sheet: picture points from its feet
@@ -2979,7 +3324,7 @@ function tintFrame(pic, color) { // draw the answer at once: the next call paint
 }
 function drawBoss(e) {
   const pic = bossPic(e), foot = bossFoot(e), lean = arena ? lavaLean(arena, e.x, foot) : null, tint = bossRow(e).tint || { multiply: '#ff5a30', glow: '#ff2a08' };
-  if (!wades(e)) shadow(e.x, foot, 62, lean); // stays on the ground while it flies
+  if (!wades(e)) shadow(e.x, foot, 62 * (1 - 0.8 * Math.min(1, pic.up / OUT_OF_SIGHT)), lean); // stays on the ground while it flies
   if (lean?.k > 0.05) { ctx.globalAlpha = lean.k; drawFrame(tintFrame(pic, RIM), e.x - lean.x * 2.5, foot - lean.y * 2.5); ctx.globalAlpha = 1; }
   drawFrame(e.flash > 0 ? tintFrame(pic, '#ffffff') : pic, e.x, foot);
   if (e.raged) { // past half health its fire and cracks burn red: multiplying with red turns yellow into red-orange and leaves the dark rock dark
@@ -2989,30 +3334,45 @@ function drawBoss(e) {
   if (e.icy && !(typeof fx3d !== 'undefined' && fx3d.on)) drawFx('frozen', time / 0.2, e.x, e.y, e.r * 2.4 + 6);
 }
 
+// One picture of a monster in the box x, y, w, h (its feet on the lower edge), in one colour if you give one. From its walk sheet:
+// a frame there has 8 pixels of room on every side, for wings and swinging arms, so it is drawn 1.5 times as big. False = it has no picture at all.
+function drawMonster(id, color, row, frame, x, y, w, h, wet = false) {
+  const sheet = SPRITES[id + '_walk'], name = sheet ? id + '_walk' : id, img = color ? tinted(name, color) : SPRITES[name], F = WALK_FRAME; if (!img) return false;
+  if (sheet) { const tall = wet ? 0.7 : 1; ctx.drawImage(img, frame * F, row * F, F, F * tall, x - w / 4, y - h / 4, w * 1.5, h * 1.5 * tall); } // in the water its feet are hidden
+  else if (wet) ctx.drawImage(img, 0, 0, img.width, img.height * 0.8, x, y, w, h * 0.8);
+  else ctx.drawImage(img, x, y, w, h);
+  return true;
+}
+const floats = e => flies(e) || SPECIES[e.id].style === 'bubble'; // wings and jellyfish arms never stand still
 function drawEnemy(e) {
+  if (gone(e) && skyUp(e) >= OUT_OF_SIGHT) return;
   if (bossRow(e) && bossPic(e)) return drawBoss(e);
-  const step = Math.sin(time * 9 + e.phase), size = e.r * 3.4, up = e.mode === 'windup', leap = e.mode === 'lunge' && attackRow(e).speed > 0, slide = leap && e.attack === 'slide';
-  // Squash and stretch: crouch before a leap, stretch during it, bounce a little while walking
-  let sx = 1 + step * 0.04, sy = 1 - step * 0.04, x = e.x;
+  const step = Math.sin(time * 9 + e.phase), size = e.r * 3.4, up = e.mode === 'windup', leap = e.mode === 'lunge' && attackRow(e).speed > 0, slide = leap && e.attack === 'slide', sheet = !!SPRITES[e.id + '_walk'];
+  const frame = floats(e) ? Math.floor(time * 11 + e.phase) % 8 : e.mode === 'chase' && e.pace > 0 ? Math.floor(e.walked / (size * 0.2)) % 8 : 0; // walkers step by the distance they walked, so their feet don't slide
+  // Squash and stretch: crouch before a leap, stretch during it, bounce a little while walking (a walk sheet has its own steps)
+  let sx = sheet ? 1 : 1 + step * 0.04, sy = sheet ? 1 : 1 - step * 0.04, x = e.x;
   if (up) { sx = 1.18; sy = 0.82; x += Math.sin(time * 70) * 1.5; }
   if (leap) { sx = 0.92; sy = 1.12; }
   if (slide) { sx = 1.25; sy = 0.72; } // flat on its belly
   const w = size * sx, h = size * sy, foot = e.y + e.r * 1.15;
   const lean = arena ? lavaLean(arena, e.x, foot) : null, wet = wades(e) && !inAir(e), sink = wet ? h * 0.12 + Math.sin(time * 4 + e.phase) * 1.5 : 0;
-  const body = (pic, dx = 0, dy = 0) => wet ? ctx.drawImage(pic, 0, 0, pic.width, pic.height * 0.8, -w / 2 + dx, sink - h + dy, w, h * 0.8) : ctx.drawImage(pic, -w / 2 + dx, dy - h, w, h); // in the water its feet are hidden
+  const body = (color, dx = 0, dy = 0) => drawMonster(e.id, color, e.row, frame, -w / 2 + dx, sink - h + dy, w, h, wet);
   if (!wet && !overSky(e)) shadow(e.x, foot, e.r * 1.25, lean);
   if (slide) for (const side of [-1, 0, 1]) { // spray behind it
     const ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), sx0 = e.x - ux * e.r - uy * side * e.r * 0.7, sy0 = e.y - uy * e.r + ux * side * e.r * 0.7 + 4, far = e.r * (side ? 2 : 3.2);
     ctx.strokeStyle = 'rgba(225,245,255,.65)'; ctx.lineWidth = side ? 2 : 3; ctx.beginPath(); ctx.moveTo(sx0, sy0); ctx.lineTo(sx0 - ux * far, sy0 - uy * far); ctx.stroke();
   }
-  const img = e.flash > 0 ? tinted(e.id, '#ffffff') : SPRITES[e.id];
-  if (!img) circle(e.x, e.y, e.r, e.flash > 0 ? '#fff' : SPECIES[e.id].color); // no picture: a coloured circle
+  const ball = e.attack === 'roll' && (rolling(e) || (up && 1 - e.modeLeft / ATTACKS.roll.windup > 0.35)) && SPRITES[e.id + '_roll'];
+  if (ball) { // curled up: it shakes, then spins the way it rolls
+    ctx.save(); ctx.translate(rolling(e) ? e.x : x, e.y); if (rolling(e)) ctx.rotate(time * 16 * (Math.cos(e.lungeAng) < 0 ? -1 : 1));
+    const d = e.r * 3.1; ctx.drawImage(e.flash > 0 ? tinted(e.id + '_roll', '#ffffff') : ball, -d / 2, -d / 2, d, d); ctx.restore();
+  }
+  else if (!sheet && !SPRITES[e.id]) circle(e.x, e.y, e.r, e.flash > 0 ? '#fff' : SPECIES[e.id].color); // no picture: a coloured circle
   else {
-    ctx.save(); ctx.translate(x, foot); ctx.rotate(overSky(e) && !flies(e) ? Math.sin(time * 34) * 0.22 : e.mode === 'chase' ? step * 0.06 : 0);
-    const rim = lean?.k > 0.05 && tinted(e.id, RIM);
-    if (rim) { ctx.globalAlpha = lean.k; body(rim, -lean.x * 2.5, -lean.y * 2.5); ctx.globalAlpha = 1; } // peeks out behind the body
-    body(img);
-    if (up) { ctx.globalAlpha = 0.25 + 0.3 * (1 - e.modeLeft / attackRow(e).windup); const red = tinted(e.id, '#ff2a10'); if (red) body(red); }
+    ctx.save(); ctx.translate(x, foot); ctx.rotate(overSky(e) && !flies(e) ? Math.sin(time * 34) * 0.22 : !sheet && e.mode === 'chase' ? step * 0.06 : 0);
+    if (lean?.k > 0.05) { ctx.globalAlpha = lean.k; body(RIM, -lean.x * 2.5, -lean.y * 2.5); ctx.globalAlpha = 1; } // peeks out behind the body
+    body(e.flash > 0 ? '#ffffff' : '');
+    if (up) { ctx.globalAlpha = 0.25 + 0.3 * (1 - e.modeLeft / attackRow(e).windup); body('#ff2a10'); }
     ctx.restore();
   }
   if (wet) drawWaist(e.x, foot - h * 0.2 + sink, e.r * 1.15);
@@ -3113,8 +3473,8 @@ function drawHud(W, H) {
 
   if (boss && boss.hp > 0) {
     ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = 'bold 14px system-ui';
-    ctx.fillText(`${bossName('Giant')} (${SPECIES[boss.id].type})`, W / 2, 22);
-    bar(W / 2 - 200, 30, 400, 12, boss.hp / boss.maxHp, TYPE_COLOR[SPECIES[boss.id].type], '');
+    ctx.fillText(gone(boss) ? `${bossName('Giant')} is in the sky: you can't hurt it now` : `${bossName('Giant')} (${SPECIES[boss.id].type})`, W / 2, 22);
+    bar(W / 2 - 200, 30, 400, 12, boss.hp / boss.maxHp, gone(boss) ? '#777' : TYPE_COLOR[SPECIES[boss.id].type], '');
   }
 
   ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
@@ -3187,7 +3547,7 @@ function frame(now) {
 // In the browser console: game.pause(); game.seed(1); game.start('emberkit'); game.skipToWave(4); game.step(60), or game.arrive('emberkit') for the way into the Sea, game.arrive('emberkit', 'cloud') for the Air
 const ARRIVE = { sea: { level: 19, coins: 170, time: 394 }, cloud: { level: 29, coins: 290, time: 415 } }; // what the test bot has on average after the map before it
 window.game = {
-  ATTACKS, MINI, BOSSES, SHARK, AIR, fireReach, jetReach, laneLength,
+  ATTACKS, MINI, BOSSES, SHARK, AIR, fireReach, jetReach, laneLength, boltSides,
   seed: n => { rngState = n >>> 0; },
   start: (starterId, mapId) => startRun(starterId, mapId),
   arrive(starterId, mapId = 'sea') { // start in the corridor before the Sea or the Air, about as strong as a player who beat the maps before it

@@ -140,8 +140,8 @@ function build(pose, t) {
 // ---------- the photograph ----------
 const HW = W * S, HH = H * S, N = HW * HH, depth = new Float32Array(N), owner = new Int32Array(N), nx = new Float32Array(N), ny = new Float32Array(N), nz = new Float32Array(N);
 const LIGHT = norm([-0.3, 0.8, 0.6]), MOON = norm([0.75, 0.55, -0.35]), SHINE = norm(add(LIGHT, [0, 0, 1]));   // main light, cold light from behind, and the wet shine
-function render(pose, t, deg, out, ox, oy, OW, sea) {
-  const { throat, power } = build(pose, t), a = deg * PI / 180, c = cos(a), s = sin(a), st = sin(TILT), ct = cos(TILT), level = sea || 0;
+function render(pose, t, deg, out, ox, oy, OW, sea, beast = TIDEMAW) { // beast: whose model and colours; make_air_boss.js brings its own
+  balls = []; const RAMP = beast.ramp, { throat, power } = beast.build(pose, t), a = deg * PI / 180, c = cos(a), s = sin(a), st = sin(TILT), ct = cos(TILT), level = sea || 0;
   const turn = ([x, y, z]) => { const X = x * c - y * s, Y = x * s + y * c; return [X, z * ct - Y * st, Y * ct + z * st]; }, view = ([x, y, z]) => turn([x, y, z - level]); // right, up, towards you
   depth.fill(-1e9); owner.fill(-1);
   const vb = balls.map(o => view(o.p));
@@ -174,7 +174,7 @@ function render(pose, t, deg, out, ox, oy, OW, sea) {
     lit /= cn; rim /= cn; shine /= cn; tone /= cn; near /= cn; dep[at] = dd / cn; high /= cn; kind[at] = mat;
     const R = RAMP[mat], pick = v => R[clamp(floor(v * 5), 0, 4)];
     if (mat === GLOW) px[at] = R[clamp(round(2 + tone * 4), 0, 4)];
-    else if (mat === HIDE) px[at] = shine > 0.5 ? RAMP[WHITE][1] : pick(lit * 0.72 + tone * 0.6 + rim * 0.5);
+    else if (mat === HIDE) px[at] = shine > 0.5 ? beast.shine || RAMP[WHITE][1] : pick(lit * 0.72 + tone * 0.6 + rim * 0.5);
     else px[at] = pick(lit * 0.86 + tone * 0.7 + rim * 0.25 + 0.04);
     if (near > 0.3 && mat !== GLOW) px[at] = mix3(px[at], RAMP[GLOW][2], min(0.6, near * 0.8)).map(round);
     if (sea && high < 2.6) { wet[at] = 1; px[at] = FOAM[clamp(floor(hash(x >> 1, y >> 1, round(t * 4)) * 3), 0, 2)]; }
@@ -219,17 +219,16 @@ const MOVES = {
 for (const m of ['slap', 'rear', 'jet', 'roar']) MOVES[m + '_sea'] = { ...MOVES[m], sea: 13 }; // the same, standing in the water
 
 // ---------- files ----------
-function sheet(frames) { // frames: [move, i] across, the 5 directions down
-  const w = W * frames.length, h = H * DIRS.length, out = new Uint8ClampedArray(w * h * 4);
-  frames.forEach(([m, i], col) => DIRS.forEach((d, row) => render({ name: `${m} ${i}`, ...MOVES[m].pose(i / MOVES[m].n, i) }, i / MOVES[m].n, d, out, col * W, row * H, w, MOVES[m].sea)));
+const TIDEMAW = { build, ramp: RAMP, moves: MOVES };
+function sheet(frames, beast = TIDEMAW) { // frames: [move, i] across, the 5 directions down
+  const w = W * frames.length, h = H * DIRS.length, out = new Uint8ClampedArray(w * h * 4), M = beast.moves;
+  frames.forEach(([m, i], col) => DIRS.forEach((d, row) => render({ name: `${m} ${i}`, ...M[m].pose(i / M[m].n, i) }, i / M[m].n, d, out, col * W, row * H, w, M[m].sea, beast)));
   return [w, h, out];
 }
-if (require.main === module) {
-  const [file, ...want] = process.argv.slice(2);
-  if (want.length) fs.writeFileSync(file, png(...sheet(want.map(s => { const [m, i] = s.split(':'); return [m, +i || 0]; }))));
-  else {
-    const dir = path.join(__dirname, '..', 'sprites', 'boss'); fs.mkdirSync(dir, { recursive: true });
-    for (const m in MOVES) { if (file && file !== m) continue; const f = path.join(dir, `tidemaw_${m}.png`); fs.writeFileSync(f, png(...sheet(Array.from({ length: MOVES[m].n }, (_, i) => [m, i])))); console.log(path.relative(process.cwd(), f), MOVES[m].n, 'frames'); }
-  }
+function run(name, beast, [file, ...want]) { // the command line: every sheet, one sheet, or a preview of some frames
+  if (want.length) return fs.writeFileSync(file, png(...sheet(want.map(s => { const [m, i] = s.split(':'); return [m, +i || 0]; }), beast)));
+  const dir = path.join(__dirname, '..', 'sprites', 'boss'); fs.mkdirSync(dir, { recursive: true });
+  for (const m in beast.moves) { if (file && file !== m) continue; fs.writeFileSync(path.join(dir, `${name}_${m}.png`), png(...sheet(Array.from({ length: beast.moves[m].n }, (_, i) => [m, i]), beast))); console.log(`${name}_${m}.png`); }
 }
-module.exports = { MOVES, W, H, FOOT };
+if (require.main === module) run('tidemaw', TIDEMAW, process.argv.slice(2));
+module.exports = { MOVES, W, H, FOOT, balls: () => balls, ball, tube, spike, blade, cross, sheet, run }; // make_air_boss.js uses the same camera
