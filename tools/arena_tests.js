@@ -88,6 +88,7 @@ test('the game still starts if maps/volcano.js is missing (Volcano falls back to
 });
 
 // ---- Stages: three 2-minute stages, a mini-boss in each, then escape through a gate; the boss comes last ----
+const OPEN_SKY = { maps: m => !m.includes('ARENAS.cloud =') }; // without its map file the Cloud is the old endless map
 const quiet = g => { const s = g.peek(); s.player.hp = s.player.maxHp = 1e9; s.player.level = 999; s.team.length = 0; return s; }; // can't die, attack or level up
 function run(game, seconds, watch = () => {}) { for (let i = 0; i < seconds * 60; i++) { game.step(1); if (watch(game.peek())) return true; } return false; }
 function stage(n = 1, seed = 1) { const env = load(); env.game.seed(seed); env.game.start('emberkit', 'volcano'); if (n > 1) env.game.skipToWave(n); quiet(env.game); return env; }
@@ -226,7 +227,7 @@ test('in the arena kills give XP at once and drop no gems; open maps still drop 
   const { game, t } = stage(), p = game.peek().player; kill(t, 50); kill(t, 1, { id: 'blazefang' });
   if (p.xp !== 53) return `${p.xp} XP from 50 small and 1 evolved`;
   if (game.peek().pickups.some(g => !g.coin)) return 'gems in the arena';
-  const o = load(); o.game.seed(1); o.game.start('drizzlet', 'cloud'); kill(o.t, 50);
+  const o = load(OPEN_SKY); o.game.seed(1); o.game.start('drizzlet', 'cloud'); kill(o.t, 50);
   return o.game.peek().pickups.length === 50 && !floorCoins(o.game) && o.game.peek().player.xp === 0 ? '' : 'the open map changed';
 });
 test('XP from a kill opens the level-up pick, one pick for each level', () => {
@@ -334,8 +335,8 @@ test('quiet: the card after the boss pays 40 coins and heals you fully', () => {
   if (!/Cindermane beaten<\/span><span>\+40/.test(page.pickInfo.innerHTML) || /Stage|Quick|Mini/.test(page.pickInfo.innerHTML)) return page.pickInfo.innerHTML;
   return t.coins() === coins + 40 && p.hp === 200 ? '' : `coins +${t.coins() - coins}, HP ${p.hp}`;
 });
-test('quiet: after Tidemaw, the last boss, it stays quiet for a moment and then you win', () => {
-  const { game } = beaten('sea'); run(game, 3.3); if (game.peek().state !== 'PLAYING') return 'too early: ' + game.peek().state;
+test('quiet: without the map of the Air, Tidemaw is the last boss: it stays quiet for a moment and then you win', () => {
+  const { game } = beaten('sea', () => {}, OPEN_SKY); run(game, 3.3); if (game.peek().state !== 'PLAYING') return 'too early: ' + game.peek().state;
   run(game, 0.4); return game.peek().state === 'VICTORY' ? '' : game.peek().state;
 });
 test('quiet: without the Sea or the corridor, the run ends at the Volcano', () => {
@@ -368,7 +369,7 @@ test('onward: everything you have comes along, and a new run starts fresh at the
   if (look() !== before || t.coins() !== money) return `${before} became ${look()}, coins ${money} to ${t.coins()}`;
   game.start('emberkit', 'volcano'); return t.ev('[runTime, map, player.level, coins, team.length, stats.power, player.revive || 0].join()') === '0,volcano,1,0,1,1,0' ? '' : 'the new run is not fresh';
 });
-const KEPT = 'creatureSurvivors.run', kept = o => ({ saved: { [KEPT]: typeof o === 'string' ? o : JSON.stringify(o) } }), titleLine = env => env.page.record.textContent;
+const KEPT = 'creatureSurvivors.run3', kept = o => ({ saved: { [KEPT]: typeof o === 'string' ? o : JSON.stringify(o) } }), titleLine = env => env.page.record.textContent;
 test('record: the title shows how far you got', () => {
   const say = o => titleLine(load(kept(o)));
   const all = [say({ furthest: { map: 'sea', wave: 2 }, wins: 0, bestTime: null }), say({ furthest: { map: 'volcano', wave: 4 }, wins: 0, bestTime: null }), say({ furthest: { map: 'sea', wave: 4 }, wins: 2, bestTime: 845 }), titleLine(load())];
@@ -406,7 +407,7 @@ test('skipToWave stops at the boss, on a map with 3 stages too', () => {
 test('record: game.arrive puts you in the corridor before the Sea', () => {
   for (const id of ['emberkit', 'sproutle']) {
     const { game, t } = load(); game.seed(1); game.arrive(id); const s = game.peek();
-    if (t.ev('!!room && arena === ARENAS.backstage && state') !== 'PLAYING' || s.player.level !== t.ev('ARRIVE.level') || s.team.length !== 3 || s.player.hp !== s.player.maxHp || s.coins !== t.ev('ARRIVE.coins')) return `${id}: ${s.state}, level ${s.player.level}, ${s.team.length} orbs, ${s.player.hp} hp, ${s.coins} coins`;
+    if (t.ev('!!room && arena === ARENAS.backstage && state') !== 'PLAYING' || s.player.level !== t.ev('ARRIVE.sea.level') || s.team.length !== 3 || s.player.hp !== s.player.maxHp || s.coins !== t.ev('ARRIVE.sea.coins')) return `${id}: ${s.state}, level ${s.player.level}, ${s.team.length} orbs, ${s.player.hp} hp, ${s.coins} coins`;
     if (new Set(s.team.map(m => m.skill)).size !== 3) return 'the same skill twice'; toSea({ game, t }); if (mapNow(t) !== 'sea') return 'the door does not lead to the Sea';
   }
   return '';
@@ -449,7 +450,7 @@ test('onward: nothing remembers the old clock', () => {
 });
 test('the Sea is tougher by its two numbers, the Volcano is not', () => {
   const { t, game } = load(), row = m => t.ev(`[MAPS.${m}.tough, MAPS.${m}.bossTough].join()`);
-  if (row('volcano') !== '1,1' || row('cloud') !== '1,1' || row('mountain') !== '1,1') return 'another map is tougher';
+  if (row('volcano') !== '1,1' || row('cloud') !== '7,3' || row('mountain') !== '1,1') return 'another map is tougher';
   for (const [what, make, key] of [['monster', "spawnEnemy('drizzlet')", 'tough'], ['mini-boss', 'spawnMini()', 'tough'], ['boss', "spawnEnemy('torrentail', true)", 'bossTough']]) {
     const hp = n => { game.seed(1); game.start('emberkit', 'sea'); t.ev(`MAPS.sea.${key} = ${n}; enemies.length = 0; ${make}; 0`); return game.peek().enemies.at(-1).maxHp; };
     const own = t.ev(`MAPS.sea.${key}`); if (!(own > 1)) return `${key} is ${own}`;
@@ -665,7 +666,7 @@ test('without enough coins the shrine sells nothing', () => {
   return t.coins() === 5 && Object.values(game.peek().orbs).every(n => n === 0) ? '' : 'sold anyway';
 });
 test('the open maps keep their waves: a break at 1:15, a boss in wave 5', () => {
-  const { game } = load(); game.seed(1); game.start('drizzlet', 'cloud'); quiet(game); run(game, 75.2);
+  const { game } = load(OPEN_SKY); game.seed(1); game.start('drizzlet', 'cloud'); quiet(game); run(game, 75.2);
   if (game.peek().state !== 'LEVEL_UP') return game.peek().state;
   game.skipToWave(5); return game.peek().boss ? '' : 'no boss';
 });
@@ -827,10 +828,137 @@ test('no hidden pools in the Sea arena or its corridor', () => {
   const beachBad = slow(); if (beachBad) return `beach: ${beachBad}`;
   t.enterRoom(); const roomBad = slow(); return roomBad && `corridor: ${roomBad}`;
 });
-test('the title screen explains both arenas and warns about the sharks', () => {
-  const help = html.slice(html.indexOf('<div id="title"'), html.indexOf('id="record"')), missing = ['starts in the Volcano and goes on to the Sea', '3 stages of 2 minutes', 'water rises', 'sharks', 'planks'].filter(w => !help.includes(w));
+test('the title screen explains the arenas and warns about the sharks', () => {
+  const help = html.slice(html.indexOf('<div id="title"'), html.indexOf('id="record"')), missing = ['starts in the Volcano and goes on to the Sea and the Air', '3 stages of 2 minutes', 'water rises', 'sharks', 'planks', 'islands', 'bridges break', 'wind'].filter(w => !help.includes(w));
   return missing.length ? `the help does not say: ${missing.join(', ')}` : '';
 });
 
+// ---------- The Air ----------
+const flood = (t, ok) => { // every 8px point you can walk to from the start, with your middle there; ok(x, y) says where you can stand
+  const { x, y } = t.ev('arenaStart(arena)'), seen = new Set([`${x},${y}`]), queue = [[x, y]];
+  for (let i = 0; i < queue.length; i++) for (const [dx, dy] of [[8, 0], [-8, 0], [0, 8], [0, -8]]) {
+    const p = [queue[i][0] + dx, queue[i][1] + dy], key = p.join(); if (!seen.has(key) && ok(...p)) { seen.add(key); queue.push(p); }
+  }
+  return queue;
+};
+const airAt = (stage, opts) => { const env = load(opts); env.game.seed(1); env.game.start('emberkit', 'cloud'); if (stage > 1) env.game.skipToWave(stage); return env; };
+test('the Air: ground and wooden bridges in every stage', () => {
+  const got = [1, 2, 3, 4].map(n => { const { t } = airAt(n); let tiles = 0;
+    for (let r = 0; r < 34; r++) for (let c = 0; c < 50; c++) if (t.ev('arena').grid[r][c] === 'G' || t.ev('arena').grid[r][c] !== 'R' && t.ev(`groundAt(${c * 32 + 16}, ${r * 32 + 16})`)) tiles++;
+    return [tiles, t.ev("bridges.filter(b => b.kind !== '=' && b.state !== 'gone').length")]; });
+  const bad = got.filter(([tiles, up], i) => Math.abs(tiles / [880, 848, 816, 816][i] - 1) > 0.03 || up !== [8, 4, 0, 0][i]);
+  return bad.length ? 'ground, bridges: ' + got.join(' | ') : '';
+});
+test('the Air: every whirl and gate can be reached on foot in every stage', () => {
+  for (const n of [1, 2, 3, 4]) {
+    const { t } = airAt(n), fits = t.ev('(x, y) => { const o = { x, y, r: 12 }; pushOutOfSolid(arena, o); return o.x === x && o.y === y && groundAt(x, y + FEET); }'), spots = flood(t, fits);
+    for (const s of t.ev('arena.spawns')) if (!spots.some(([x, y]) => Math.hypot(x - s.x, y + 20 - s.y) < 12)) return `stage ${n}: no way to the whirl at ${s.x},${s.y}`;
+    for (const g of t.ev('arena.gates')) if (!spots.some(([x, y]) => t.ev(`touches({ x: ${x}, y: ${y}, r: 16 }, arena.gates[${t.ev('arena.gates').indexOf(g)}])`))) return `stage ${n}: no way to the gate at ${g.x},${g.y}`;
+  }
+  return '';
+});
+test('the Air: open sky is not lava', () => {
+  const { game, t } = airAt(1), p = quiet(game).player; p.hp = p.maxHp = 100;
+  return t.ev('inLava(80, 80)') ? 'the sky burns' : t.ev('groundAt(80, 80)') ? 'there is ground at 80,80' : '';
+});
+test('the Air: a whirl is off screen wherever you stand, also on a very wide window', () => {
+  const { t } = airAt(1); let bad = 0, n = 0;
+  for (let y = 64; y < 1040; y += 48) for (let x = 48; x < 1560; x += 48) if (t.ev(`groundAt(${x}, ${y + 20})`)) for (const [W, H] of [[1120, 620], [1120, 300], [800, 600]]) {
+    n++; const c = t.cameraFor(t.arena(), { x, y }, W, H); if (!t.arena().spawns.some(s => Math.max(Math.abs(s.x - c.x) - W / 2, Math.abs(s.y - c.y) - H / 2) > 40)) bad++;
+  }
+  return n < 500 ? `only ${n} places` : bad ? `${bad} of ${n} places see every whirl` : '';
+});
+test('the Air: you land well inside an island, on free ground', () => {
+  const { t } = airAt(3); let far = 0;
+  for (let y = 40; y < 1050; y += 40) for (let x = 40; x < 1560; x += 40) {
+    const p = t.ev(`landingAt(${x}, ${y})`); if (!t.ev(`isleAt(${p.x}, ${p.y + 20})`) || t.solidAt(t.arena(), p.x, p.y)) return `from ${x},${y} to ${p.x},${p.y}`;
+    for (let a = 0; a < 6.2; a += 0.4) if (!t.ev(`isleAt(${p.x + Math.cos(a) * 44}, ${p.y + 20 + Math.sin(a) * 44})`)) return `an edge close to ${p.x},${p.y}`;
+    far = Math.max(far, Math.hypot(p.x - x, p.y - y));
+  }
+  return far > 420 ? `thrown ${far | 0} px away` : '';
+});
+test('without its map file, or without the corridor, the Cloud is the old endless map', () => {
+  for (const maps of [OPEN_SKY.maps, m => !m.includes('ARENAS.backstage =')]) { const { t } = airAt(1, { maps }); if (t.arena()) return 'still an arena'; }
+  return '';
+});
+
+test('the Air: after Tidemaw comes the cliff, the corridor and stage 1 of the Air', () => {
+  const env = beaten('sea', ({ game, t }) => { t.ev("team.push(makeMember('drizzlet', 'whirlpool')); coins = 77; player.level = 25; player.xp = 3; runTime = 400;"); }), { game, t } = env;
+  if (game.peek().state !== 'PLAYING') return game.peek().state; run(game, 3.7); if (!game.peek().exit) return 'no gate opens: ' + game.peek().state;
+  walkOut(game); tap(game, 1); if (!onCliff(t)) return 'no cliff: ' + t.ev('room ? "corridor" : state');
+  if (t.ev('room.view.line') !== 'So small from up here. The light is still on.') return t.ev('room.view.line');
+  const money = game.peek().coins, clock = t.ev('room.clock'); let sign = '';
+  for (let i = 0; i < 60 * 60 && mapNow(t) === 'sea'; i++) { const s = game.peek(); if (s.state === 'LEVEL_UP') tap(game, lastIfShop(s.choices)); else { game.press('ArrowRight', true); game.step(1); } if (!onCliff(t)) sign = t.ev('nextMap() && MAPS[nextMap()].name') || sign; }
+  game.press('ArrowRight', false); const s = game.peek(), got = t.ev('[map, wave, arena === ARENAS.cloud, boss, calm, room, exit, gust, player.fall, state].join()');
+  if (got !== 'cloud,1,true,,,,,,0,PLAYING') return got; if (sign !== 'Air') return `the door says ${sign}`; if (s.time > 0.05) return 'the clock says ' + s.time;
+  if (s.team.length !== 2 || s.player.level !== 25 || s.coins !== money) return `team ${s.team.length}, level ${s.player.level}, coins ${s.coins} of ${money}`;
+  return Math.abs(t.ev('runTime') - 400 - clock) < 0.1 ? '' : `played ${t.ev('runTime')}, not 400 + ${clock}`;
+});
+test('the Air: its giant is the last boss: beating it wins the run', () => {
+  const env = beaten('cloud'), { game, page } = env; run(game, 3.7); if (game.peek().state !== 'VICTORY') return game.peek().state;
+  return /in the Air/.test(page.summary.textContent) && /war is not over/.test(page.summary.textContent) ? '' : page.summary.textContent;
+});
+test('the Air: an old record from the shorter run is left alone and not shown', () => {
+  const old = JSON.stringify({ furthest: { map: 'sea', wave: 4 }, wins: 2, bestTime: 845 }), env = load({ saved: { 'creatureSurvivors.run': old } }); if (titleLine(env)) return titleLine(env);
+  env.game.seed(1); env.game.start('emberkit'); if (env.store['creatureSurvivors.run'] !== old) return 'the old one changed'; return env.store[KEPT] ? '' : 'nothing is written under the new name';
+});
+test('the Air: game.arrive can put you in the corridor before it', () => {
+  const { game, t } = load(); game.seed(1); game.arrive('emberkit', 'cloud'); const s = game.peek(), want = t.ev('ARRIVE.cloud');
+  if (t.ev('!!room && arena === ARENAS.backstage && map') !== 'sea' || s.player.level !== want.level || s.coins !== want.coins || s.team.length !== 3) return `${mapNow(t)}, level ${s.player.level}, ${s.coins} coins, ${s.team.length} orbs`;
+  if (!(want.level > t.ev('ARRIVE.sea.level'))) return 'not stronger than at the Sea';
+  for (let i = 0; i < 60 * 40 && mapNow(t) === 'sea'; i++) { const q = game.peek(); if (q.state === 'LEVEL_UP') tap(game, lastIfShop(q.choices)); else { game.press('ArrowRight', true); game.step(1); } } return mapNow(t) === 'cloud' ? '' : 'the door does not lead to the Air';
+});
+test('the Air: without a view of its own the walk is skipped', () => {
+  const { game, t } = beaten('sea', ({ t }) => { t.ev('delete ARENAS.lookout.views.sea'); }); run(game, 3.7); if (!game.peek().exit) return 'no gate opens'; walkOut(game); tap(game, 1);
+  return t.ev('!!room && arena === ARENAS.backstage && !room.view') ? '' : 'not in the corridor';
+});
+test('the Air: evolved monsters are mixed in, and the endless Cloud is not tougher', () => {
+  const { t } = airAt(1); if (t.ev('STAGE_EVOLVED.cloud?.join()') !== '0,0.3,0.4,0.5,0.4') return 'chances: ' + t.ev('STAGE_EVOLVED.cloud?.join()');
+  const o = airAt(1, OPEN_SKY); return o.t.ev('[MAPS.cloud.tough, MAPS.cloud.bossTough].join()') === '1,1' && o.t.ev('evolvedChance() === EVOLVED_CHANCE') ? '' : 'the endless Cloud changed';
+});
+
+test('the Air: the giant finds its way to you from beside every pillar', () => {
+  const { game, t } = airAt(4), A = t.ev('arena'), stuck = []; let tried = 0;
+  game.step(120); const s = game.peek(), b = s.boss; quiet(game); s.enemies.splice(0, s.enemies.length, b); b.speed = 200; b.hp = b.maxHp = 1e9; // fast, so the test is short
+  for (let r = 1; r < A.rows - 1; r++) for (let c = 1; c < A.cols - 1; c++) {
+    if (A.grid[r][c] !== 'R') continue;
+    for (const [dc, dr] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+      const x = (c + dc + 0.5) * 32, y = (r + dr + 0.5) * 32; if (!game.groundAt(x, y + 20) || game.solidAt(x, y)) continue;
+      Object.assign(b, { x, y, kx: 0, ky: 0, mode: 'chase', lungeCd: 1e9 }); tried++; let near = false;
+      for (let i = 0; i < 60 * 14 && !near; i++) { Object.assign(s.player, { x: 816, y: 624, hp: 1e6, maxHp: 1e6, fall: 0, wobble: 0 }); b.lungeCd = 1e9; game.step(1); near = Math.hypot(b.x - 816, b.y - 624) < 120; }
+      if (!near) stuck.push(`${x},${y} -> ${Math.round(b.x)},${Math.round(b.y)}`);
+    }
+  }
+  return tried < 20 ? 'only ' + tried + ' places tried' : stuck.length ? stuck.length + ' of ' + tried + ' stuck: ' + stuck.slice(0, 6).join(' | ') : '';
+});
+for (const stage of [1, 2, 3]) test('the Air: a walker reaches you from every spot, stage ' + stage, () => {
+  const { game, t } = airAt(stage); game.step(300); quiet(game); // time for the old bridges to fall
+  const [tried, stuck] = t.ev(`(() => { // walking only, by the game's own rules, so thousands of walks take seconds
+    const id = Object.keys(SPECIES).find(k => SPECIES[k].type === 'fire'), out = []; let tried = 0, turn = 0;
+    for (const [px, py] of [[800, 596], [816, 420], [300, 230], [1300, 850], [330, 880], [1250, 200], [600, 700], [1400, 540]]) {
+      if (!groundAt(px, py + FEET)) { out.push('no ground for you at ' + px + ',' + py); continue; }
+      player.x = px; player.y = py; turn++;
+      for (let r = 1; r < arena.rows - 1; r++) for (let c = 1 + r % 2; c < arena.cols - 1; c += 2) {
+        const R = ((c >> 1) + r + turn) % 2 ? 12 : 39, e = { id, x: (c + 0.5) * 32, y: (r + 0.5) * 32, r: R }; if (solidAt(arena, e.x, e.y) || overSky(e)) continue;
+        tried++; let near = false, sx = e.x, sy = e.y;
+        for (let i = 1; i <= 1200 && !near; i++) {
+          const a = chaseAngle(e), x = e.x, y = e.y; stepOn(e, Math.cos(a) * 3, Math.sin(a) * 3);
+          pushOutOfSolid(arena, e, Math.min(e.r, SLIM)); if (overSky(e)) { e.x = x; e.y = y; }
+          near = Math.hypot(e.x - px, e.y - py) < 45;
+          if (i % 100 === 0) { if (Math.hypot(e.x - sx, e.y - sy) < 12) break; sx = e.x; sy = e.y; }
+        }
+        if (!near) out.push('r' + R + ' ' + c * 32 + ',' + r * 32 + ' stops at ' + Math.round(e.x) + ',' + Math.round(e.y) + ', you at ' + px + ',' + py);
+      }
+    }
+    return [tried, out];
+  })()`);
+  return tried < 2500 ? 'only ' + tried + ' walks' : stuck.length ? stuck.length + ' of ' + tried + ' never arrive: ' + stuck.filter((_, i) => i % Math.ceil(stuck.length / 5) === 0).join(' | ') : '';
+});
+test('the Air: a wobble does not come along through the gate', () => {
+  const { game, t } = airAt(1); game.step(10); quiet(game); const p = game.peek().player;
+  p.wobble = 0.3; p.fall = 0.2; t.ev('clearField()');
+  return p.wobble || p.fall ? 'wobble ' + p.wobble + ', fall ' + p.fall : '';
+});
+test('the title does not say that you can walk off an island', () => /Step or get blown off/.test(require('fs').readFileSync(require('path').join(__dirname, '../index.html'), 'utf8')) ? 'walking stops at an edge' : '');
 for (const [ok, name, msg] of results) console.log(ok ? 'PASS' : 'FAIL', name, msg ? '- ' + msg : '');
 process.exit(results.every(r => r[0]) ? 0 : 1);

@@ -19,6 +19,7 @@ const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const mapFiles = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => fs.readFileSync(path.join(root, m[1]), 'utf8'));
 const peek = '\n;globalThis.__t = { looks: typeof fx3d === "undefined" ? null : fx3d.LOOKS, spawnEnemy, SKILLS, hitEnemy, freeze, zoomFor, tileAt, solidAt, orbAt, enemies: () => enemies, shots: () => shots, arena: () => arena, noSpawns: () => { spawnTimer = 1e9; }, ev: code => eval(code) };';
 
+const OPEN_SKY = mapFiles.filter(m => !m.includes('ARENAS.cloud =')); // without its map file the Cloud is the old endless map
 function load(maps = mapFiles) {
   const handlers = {}, noop = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
   const el = () => ({ classList: { toggle() {} }, innerHTML: '', textContent: '', appendChild() {}, focus() {},
@@ -27,7 +28,7 @@ function load(maps = mapFiles) {
     document: { getElementById: el, createElement: el, querySelectorAll: () => [] }, addEventListener: (type, fn) => { handlers[type] = fn; },
     innerWidth: 800, innerHeight: 600, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     performance: { now: () => 0 }, requestAnimationFrame: () => {}, Image: class {},
-    console, Math, JSON, Set, Object, Array, String, Number, Infinity,
+    console: maps.length < mapFiles.length ? { ...console, assert() {} } : console, Math, JSON, Set, Object, Array, String, Number, Infinity,
   };
   ctx.window = ctx; vm.createContext(ctx);
   for (const m of maps) vm.runInContext(m, ctx);
@@ -42,8 +43,8 @@ function strictScreen(t) {
     ctx.createRadialGradient = (x, y, r, X, Y, Q) => { need('gradient', [r, Q], [x, y, r, X, Y, Q]); return { addColorStop() {} }; }; }`);
 }
 // A quiet scene on the Volcano: no spawns, one enemy where we want it.
-function scene(dx, dy, id = 'emberkit', map = 'volcano') {
-  const { game, t } = load();
+function scene(dx, dy, id = 'emberkit', map = 'volcano') { // 'cloud' here is the endless map, a big open field
+  const { game, t } = load(map === 'cloud' ? OPEN_SKY : mapFiles);
   game.seed(1); game.start('emberkit', map); t.noSpawns();
   const p = game.peek().player, e = t.spawnEnemy(id);
   e.x = p.x + dx; e.y = p.y + dy; e.hp = e.maxHp = 1e6; e.lungeCd = 0;
@@ -341,7 +342,7 @@ function cinder(dx, dy) {
 test('the Volcano boss is called Cindermane; the other maps keep their giant', () => {
   const v = load(); v.game.seed(1); v.game.start('emberkit', 'volcano'); v.game.skipToWave(4);
   const said = v.t.ev('banner.text'); if (!said.includes('Cindermane') || said.includes('Blazefang')) return `Volcano banner: ${said}`;
-  const c = load(); c.game.seed(1); c.game.start('emberkit', 'cloud'); c.game.skipToWave(5);
+  const c = load(OPEN_SKY); c.game.seed(1); c.game.start('emberkit', 'cloud'); c.game.skipToWave(5);
   if (c.t.ev('bossRow(boss)') !== undefined) return 'the Cloud giant has a boss row';
   if (!c.t.ev('banner.text').includes('A giant')) return `Cloud banner: ${c.t.ev('banner.text')}`;
   return c.t.ev('attackRow(boss) === BOSS_LUNGE') ? '' : 'the Cloud giant lost its charge';
@@ -948,7 +949,7 @@ function seaScreen(t, w = 1280, h = 720) {
   strictScreen(t); screenSize(t, w, h);
   t.ev(`{ const whole = n => Number.isInteger(n) && n > 0; ctx.createLinearGradient = () => ({ addColorStop() {} }); ctx.measureText = () => ({ width: 50 });
     ctx.createImageData = (w, h) => { if (!whole(w) || !whole(h)) throw new Error('an image of ' + w + ' x ' + h); return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; };
-    ctx.drawImage = pic => { if (!pic) throw new Error('drew a picture that is missing'); if ('width' in pic && !(pic.width > 0 && pic.height > 0)) throw new Error('drew an empty picture'); };
+    ctx.drawImage = pic => { if (!pic) throw new Error('drew a picture that is missing'); if ('c' in pic) throw new Error('drew the box round a picture, not its .c'); if ('width' in pic && !(pic.width > 0 && pic.height > 0)) throw new Error('drew an empty picture'); };
     SPRITES.trainer_walk = { width: 384, height: 192 }; for (const id in SPECIES) SPRITES[id] = { width: 32, height: 32, id }; }`);
 }
 test('the beach can be drawn', () => {
@@ -1331,7 +1332,7 @@ for (const part of [0, 1, 2, 3]) test(`Tidemaw comes round every rock and ship t
   return idle.length ? `${idle.length} of 10: ${idle.slice(0, 3).join('; ')}` : '';
 });
 test('at the Sea normal monsters hit as hard as at the Volcano, a boss and the other maps are as before', () => {
-  const hit = (map, boss) => { const { game, t } = load(); game.seed(1); game.start('emberkit', map); t.ev('time = 120'); return t.spawnEnemy('drizzlet', boss).dmg; };
+  const hit = (map, boss) => { const { game, t } = load(OPEN_SKY); game.seed(1); game.start('emberkit', map); t.ev('time = 120'); return t.spawnEnemy('drizzlet', boss).dmg; };
   const all = [hit('sea', false), hit('volcano', false), hit('cloud', false), hit('sea', true), hit('volcano', true)].map(d => +d.toFixed(3)).join();
   return all === '14,14,10.4,35,35' ? '' : `hits for ${all}`;
 });
@@ -1357,14 +1358,14 @@ test('Tidemaw starts no other skill while its wave is still closing, and does ri
   return '';
 });
 test('the cliff after a boss can be drawn on small and wide windows, without the HUD, and the village stays in view', () => {
-  for (const [W, H] of [[640, 360], [1366, 768], [3440, 1440]]) {
-    const { game, t } = load(); game.seed(1); game.start('emberkit', 'volcano'); strictScreen(t);
+  for (const [map, line] of [['volcano', 'The village still stands. Keep going.'], ['sea', 'So small from up here. The light is still on.']]) for (const [W, H] of [[640, 360], [1366, 768], [3440, 1440]]) {
+    const { game, t } = load(); game.seed(1); game.start('emberkit', map); strictScreen(t);
     t.ev(`canvas.width = ${W}; canvas.height = ${H}; zoom = zoomFor(${W}, ${H}); calm = { t: 9, boss: 'x' }; state = 'PLAYING'; room = null; enemies = []; 0`);
     if (!t.ev('ARENAS.lookout && enterLookout()')) return 'there is no cliff';
     for (const part of [0, 0.5, 1]) {
       t.ev(`player.x = 80 + ${part} * (arena.w - 160); globalThis.said = []; ctx.fillText = s => { said.push(String(s)); }; draw();`);
       const said = t.ev('said.join("|")'); if (/HP|Lv|Dash/.test(said)) return `${W}: the HUD shows ${said.slice(0, 60)}`;
-      if (part === 0.5 && !said.includes('The village still stands. Keep going.')) return `${W}: no line in the middle, only "${said}"`;
+      if (part === 0.5 && !said.includes(line)) return `${W}: no line in the middle, only "${said}"`;
       if (part !== 0.5 && said) return `${W}: "${said}" at ${part}`;
       const [x, y] = t.ev('villageOnScreen()'); if (!(x > W * 0.15 && x < W * 0.85 && y > H * 0.1 && y < H * 0.8)) return `${W}x${H} at ${part}: the village is at ${x | 0},${y | 0}`;
       const foot = t.ev('canvas.height / 2 + (player.y + FEET - view().y) * zoom'); if (foot > H - 4) return `${W}x${H}: the wizard's feet are off the screen`;
@@ -1372,6 +1373,232 @@ test('the cliff after a boss can be drawn on small and wide windows, without the
   }
   return '';
 });
+// ---------- The Air: edges, bridges, falling and wind ----------
+// You at (px, py) and one monster at (ex, ey) (both the middle of the body; the feet are 20px lower). No orbs, no wind, no other monsters.
+function sky(px, py, ex, ey, id = 'sproutle', stage = 1) {
+  const { game, t } = load(mapFiles); game.seed(1); game.start('emberkit', 'cloud'); if (stage > 1) game.skipToWave(stage);
+  t.noSpawns(); t.ev('typeof gustIn === "number" && (gustIn = 1e9)');
+  const p = game.peek().player; game.peek().team.length = 0; p.x = px; p.y = py; p.hp = p.maxHp = 1e6;
+  t.enemies().length = 0; const e = t.spawnEnemy(id); e.x = ex; e.y = ey; e.hp = e.maxHp = 1e6; e.lungeCd = 0; e.mini = e.boss = false;
+  return { game, t, p, e, over: o => !game.groundAt(o.x, o.y + 20) };
+}
+for (const stage of [1, 3]) test(`the Air: you can't walk off an island (stage ${stage})`, () => {
+  const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'], dirs = [[0], [0, 1], [1], [1, 2], [2], [2, 3], [3], [3, 0]];
+  const { game, t, p, over } = sky(800, 588, 0, 0, 'sproutle', stage); t.enemies().length = 0;
+  for (let k = 0; k < 16; k++) { // 16 directions: the ones between take turns
+    const hold = i => k % 2 ? (i % 2 ? dirs[(k + 1) / 2 % 8] : dirs[(k - 1) / 2]) : dirs[k / 2]; let far = 0; p.x = 800; p.y = 588; t.ev('waveTime = 0'); // the gate must not open
+    for (let i = 0; i < 600; i++) {
+      keys.forEach((key, n) => game.press(key, hold(i).includes(n))); game.step(2); far = Math.max(far, Math.hypot(p.x - 800, p.y - 588));
+      if (over(p)) return `direction ${k}: over the sky at ${p.x | 0},${p.y | 0}`;
+    }
+    if (far < 100) return `direction ${k}: only ${far | 0}px from the middle`;
+  }
+});
+const across = (s, max = 2400) => { let flew = 0; for (let i = 0; i < max; i++) { s.game.step(1); if (s.over(s.e)) flew++; if (away(s.p, s.e) < 120) return { i, flew }; } return { i: -1, flew }; };
+test('the Air: walkers take the bridge, fliers go straight', () => {
+  const walker = across(sky(600, 400, 680, 200)), flier = across(sky(600, 400, 680, 200, 'gustling'));
+  if (walker.i < 0 || flier.i < 0) return `never arrived: walker ${walker.i}, flier ${flier.i}`;
+  return walker.flew ? `the walker was over the sky for ${walker.flew} frames` : flier.flew ? '' : 'the flier never crossed the gap';
+});
+test('the Air: walkers find another way when a bridge has fallen', () => {
+  const s = sky(700, 160, 280, 200), { game, t, p, e, over } = s;
+  game.step(60); if (e.x <= 280) return `it doesn't come over the bridge: ${e.x | 0}`;
+  t.ev(`bridges.filter(b => b.kind === '1').forEach(b => b.state = 'gone')`); e.x = 280; e.y = 200;
+  const r = across(s, 5400); return r.i < 0 ? `stuck at ${e.x | 0},${e.y | 0}` : r.flew ? `over the sky for ${r.flew} frames` : '';
+});
+test('the Air: no leap across a gap', () => {
+  const s = sky(800, 300, 0, 0, 'emberkit'), { game, p, e } = s, ground = (x, y) => game.groundAt(x, y + 20); let spot, near; // you on the bridge, it on the island beside it
+  for (let x = 700; x < 740; x += 4) for (let y = 200; y < 300; y += 4) for (let px = 740; px < 780; px += 4) {
+    const d = Math.hypot(x - px, y - 300), n = 20; if (!ground(x, y) || !ground(px, 300) || d > 80) continue;
+    let gaps = 0; for (let i = 1; i < n; i++) if (!ground(x + (px - x) * i / n, y + (300 - y) * i / n)) gaps++;
+    if (gaps > 5) spot ??= [x, y, px];
+  }
+  if (!spot) return 'no such place on the map: fix this test';
+  const leaps = (ex, ey, px) => { e.x = ex; e.y = ey; p.x = px; e.mode = 'chase'; e.lungeCd = 0; game.step(1); return e.mode === 'windup'; };
+  return leaps(...spot) ? `it leaps from ${spot}` : leaps(800, 230, 800) ? '' : 'it never leaps, not even over ground';
+});
+test('the Air: spit crosses a gap', () => {
+  const s = sky(680, 400, 680, 200, 'drizzlet'), hp = s.p.hp; until(s.game, () => s.p.hp < hp, 900); return s.p.hp < hp ? '' : 'no shot arrived in 15s';
+});
+
+// You alone, `out` px past the left edge of the island in the north-west (out < 0: still on it)
+function edge(out, stage = 1) {
+  const s = sky(200, 200, 0, 0, 'sproutle', stage); s.t.enemies().length = 0;
+  while (!s.over(s.p)) s.p.x--; s.p.x -= out; s.p.hp = s.p.maxHp = 100; s.p.dirX = -1; s.p.dirY = 0; return s;
+}
+const frames = (s, ok, max = 300) => { for (let i = 0; i < max; i++) { if (ok()) return i; s.game.step(1); } return -1; };
+test('the Air: a dash that ends over the sky', () => {
+  for (const armour of [0, 99]) {
+    const s = edge(-60), { game, p } = s; p.armorLeft = armour; game.press('q', true); game.step(1);
+    if (frames(s, () => p.dashLeft <= 0) < 0 || !s.over(p)) return `the dash didn't end over the sky: ${p.x | 0}`;
+    const wait = frames(s, () => p.fall > 0); if (wait < 22 || wait > 25) return `fell ${wait} frames after the dash, not 24`;
+    if (p.hp !== 100) return 'it cost health before the landing';
+    const down = frames(s, () => !(p.fall > 0)); if (down < 40 || down > 43) return `fell for ${down} frames, not 42`;
+    if (s.over(p)) return 'landed on nothing'; if (Math.abs(p.hp - 88) > 0.01) return `health ${p.hp}, not 88 (armour ${armour})`;
+    if (game.peek().airLog.falls !== 1) return `${game.peek().airLog.falls} falls counted`;
+  }
+});
+test('the Air: walking back in time costs nothing', () => {
+  const s = edge(30), { game, p } = s; game.step(8); if (!(p.wobble > 0)) return 'no wobble'; game.press('ArrowRight', true); game.step(60);
+  return s.over(p) || p.fall > 0 || p.hp !== 100 || p.wobble ? `hp ${p.hp}, fall ${p.fall}, wobble ${p.wobble}` : '';
+});
+test('the Air: a dash across a gap is safe', () => {
+  const s = sky(710, 200, 0, 0), { game, p, over } = s; s.t.enemies().length = 0; while (!over(p)) p.y++; p.y -= 8; const from = p.y;
+  p.dirX = 0; p.dirY = 1; p.hp = p.maxHp = 100; game.press('q', true); game.step(60);
+  return p.y - from < 120 ? `only ${p.y - from | 0}px` : over(p) || p.hp !== 100 ? `hp ${p.hp}, over ${over(p)}` : '';
+});
+test('the Air: a fall never takes the last point', () => {
+  for (const [hp, left] of [[5, 1], [0.5, 0.5], [13.5, 1.5]]) { const s = edge(40); s.p.hp = hp; s.game.step(90); if (Math.abs(s.p.hp - left) > 0.01 || s.game.peek().state !== 'PLAYING') return `${hp} -> ${s.p.hp}`; }
+});
+test('the Air: nothing hurts while falling or for 1 s after', () => {
+  const s = edge(40), { t, p } = s, hit = () => t.ev('player.hurtCd = 0; hurtPlayer(5)');
+  if (hit() !== true) return 'no hit while you wobble'; p.hp = 100; frames(s, () => p.fall > 0); s.game.step(5); if (hit()) return 'hurt while falling';
+  p.kx = 500; const x = p.x; s.game.press('ArrowRight', true); s.game.step(5); if (p.x !== x) return 'moved while falling'; s.game.press('ArrowRight', false);
+  frames(s, () => !(p.fall > 0)); s.game.step(55); if (hit()) return 'hurt 0.9 s after'; s.game.step(8); return hit() ? '' : 'still safe after 1.05 s';
+});
+test('the Air: no dash, skill or shot while you fall', () => {
+  const s = edge(40), { game, t, p } = s; game.peek().team.push(t.ev(`makeMember('emberkit', TIERS.fire[0])`)); frames(s, () => p.fall > 0);
+  const e = t.spawnEnemy('sproutle'); e.x = p.x + 60; e.y = p.y; e.hp = 1e6; const m = game.peek().team[0]; m.skillCd = m.cdLeft = 0;
+  game.press('q', true); game.press('w', true); game.step(10); return p.dashLeft > 0 ? 'dashed' : m.skillCd > 0 ? 'cast a skill' : t.shots().length ? 'shot' : '';
+});
+test('the Air: bridges shake 3 s, then fall', () => {
+  for (const stage of [2, 3]) {
+    const s = sky(800, 588, 0, 0), { game, t, p } = s, up = k => game.peek().bridges.filter(b => b.kind === k && b.state === 'up').length;
+    const gone = () => game.peek().bridges.filter(b => b.state === 'gone').length, before = up('='); s.t.enemies().length = 0;
+    if (stage === 3) t.ev('startWave(2)'), game.step(200); const was = gone(); t.ev(`startWave(${stage})`); t.enemies().length = 0;
+    const b = game.peek().bridges.find(b => b.kind === String(stage - 1)); p.x = b.x + b.w / 2; p.y = b.y + b.h / 2 - 20; p.hp = p.maxHp = 100;
+    game.step(175); if (gone() !== was || game.peek().bridges.filter(b => b.state === 'shake').length !== 4) return `stage ${stage}: ${gone() - was} gone before 3 s`;
+    if (s.over(p)) return 'a shaking bridge no longer carries you'; game.step(10); if (gone() !== was + 4) return `stage ${stage}: ${gone() - was} fell`;
+    if (up('=') !== before) return 'a stone bridge broke'; game.step(80); if (s.over(p) || Math.abs(p.hp - 88) > 0.01) return `you didn't fall with it: hp ${p.hp}`;
+  }
+});
+test('the Air: a new run starts whole', () => {
+  const s = edge(40), { game, t } = s; t.ev('startWave(3)'); game.step(20); game.start('emberkit', 'cloud'); const q = game.peek(), p = q.player;
+  if (q.bridges.some(b => b.state !== 'up')) return 'broken bridges'; if (p.wobble || p.fall || p.safe || q.airLog.falls) return 'still falling';
+  game.step(5); return s.over(p) ? 'starts over the sky' : '';
+});
+test('the Air: a level-up card while you fall', () => {
+  const s = edge(40), { game, t, p } = s; frames(s, () => p.fall > 0); game.step(5); const left = p.fall; t.ev('openLevelUp()'); game.step(100);
+  if (game.peek().state !== 'LEVEL_UP' || p.fall !== left) return `state ${game.peek().state}, fall ${p.fall}`; game.press('1', true); game.step(60); return s.over(p) || p.fall > 0 ? 'never landed' : '';
+});
+test('the Air: the boss dies while you are over the sky', () => {
+  const s = edge(40, 4), { game, t, p } = s; if (!game.peek().boss) t.ev('boss = spawnEnemy("galeraptor", true)'); game.step(6);
+  t.ev('bossDown()'); p.hp = p.maxHp = 100; game.step(120); return s.over(p) || p.hp !== 100 || !game.peek().calm ? `over ${s.over(p)}, hp ${p.hp}` : '';
+});
+
+// One monster 8px inside the left edge of the north-west island, with you 170px to its right and out of its way
+function brink(id = 'sproutle', stage = 1) {
+  const s = sky(330, 200, 200, 200, id, stage), { e } = s; e.lungeCd = 1e9; while (!s.over(e)) e.x--; e.x += 8; s.p.level = 999; return s;
+}
+const HIT = (kb, n = 1) => `for (let i = 0; i < ${n}; i++) hitEnemy(enemies[0], 1, { type: 'air', style: { knockback: ${kb} }, vx: -1, vy: 0 })`;
+test('the Air: a strong push throws a walker off', () => {
+  const s = brink(), { game, t, p, e } = s, xp = p.xp; e.hp = 1e6; const before = game.peek().airLog.drops; t.ev('random = () => 0'); t.ev(HIT(500)); game.step(40);
+  if (t.enemies().includes(e)) return `still there at ${e.x | 0}`; if (p.xp <= xp) return 'no XP'; if (game.peek().airLog.drops !== before + 1) return 'not counted';
+  const c = game.peek().pickups; return !c.length ? 'no coin' : c.some(g => !game.groundAt(g.x, g.y)) ? 'the coin hangs in the sky' : '';
+});
+test("the Air: your ordinary shots don't push it off", () => {
+  const s = brink(), { game, t, e } = s; for (let i = 0; i < 20; i++) { t.ev(HIT(90)); game.step(6); } return !t.enemies().includes(e) || s.over(e) ? 'fell' : '';
+});
+test('the Air: a whirlpool pulls a walker off', () => {
+  const s = brink(), { game, t, e } = s; t.ev(`zones.push({ x: ${e.x - 60}, y: ${e.y}, r: 120, life: 3, tick: 9, dps: 0, type: 'water', pull: 160 })`); game.step(60);
+  return t.enemies().includes(e) ? `still there at ${e.x | 0}` : '';
+});
+test('the Air: fliers and mini-bosses never fall', () => {
+  const bird = brink('gustling'); bird.t.ev(HIT(900)); bird.game.step(60); if (!bird.t.enemies().includes(bird.e)) return 'the flier fell';
+  const s = brink(); s.e.mini = true; s.t.ev(HIT(900)); s.game.step(60); return !s.t.enemies().includes(s.e) ? 'the mini-boss fell' : s.over(s.e) ? 'the mini-boss hangs in the sky' : '';
+});
+test('the Air: a falling bridge takes its walkers along, but a mini-boss comes back', () => {
+  for (const mini of [false, true]) {
+    const s = sky(800, 588, 0, 0), { game, t, e } = s; t.ev('startWave(2)'); const b = game.peek().bridges.find(b => b.state === 'shake');
+    e.mini = mini; e.lungeCd = 1e9; for (let i = 0; i < 200; i++) { if (b.state === 'shake') { e.x = b.x + b.w / 2; e.y = b.y + b.h / 2 - 20; } game.step(1); }
+    const there = t.enemies().includes(e); if (there !== mini) return mini ? 'the mini-boss fell' : 'the walker stayed'; if (mini && s.over(e)) return 'the mini-boss hangs in the sky';
+  }
+});
+test('the Air: coins never land in the sky', () => {
+  const s = sky(330, 200, 40, 200, 'gustling'), { game, t, e } = s; if (!s.over(e)) return 'the flier is not over the sky: fix this test'; t.ev('random = () => 0'); e.hp = 0.1; t.ev(HIT(1));
+  const c = game.peek().pickups; if (!c.length) return 'no coin'; return c.every(g => game.groundAt(g.x, g.y)) ? '' : 'a coin hangs in the sky';
+});
+test('the Air: no pay for a fall once the gate is open, no coins at the boss', () => {
+  const s = brink(), { game, t, p } = s, xp = p.xp; t.ev('random = () => 0; openExit()'); const e = s.e; t.ev(HIT(500)); game.step(40); if (t.enemies().includes(e)) return 'it stayed'; if (p.xp !== xp || game.peek().pickups.length) return 'paid during the escape';
+  const b = brink('sproutle', 4); b.t.ev('random = () => 0'); b.t.ev(HIT(500)); b.game.step(40); return b.t.enemies().includes(b.e) ? 'it stayed (boss stage)' : b.game.peek().pickups.length ? 'a coin in the boss stage' : '';
+});
+test('the Air: a leap that goes too far falls off', () => {
+  const s = brink('emberkit'), { t, e } = s; e.x += 30; Object.assign(e, { mode: 'lunge', modeLeft: 0.22, lungeAng: Math.PI, attack: 'leap' }); s.game.step(30); return t.enemies().includes(e) ? `still there at ${e.x | 0}, over ${s.over(e)}` : '';
+});
+
+// Wind from the left (random 0 = to the right) that starts its warning on the next frame
+function breeze(px, py, stage = 1, id = 'sproutle') {
+  const s = sky(px, py, px + 20, py - 60, id, stage); s.e.stunUntil = 1e9; s.t.ev('random = () => 0; gustIn = 0'); s.game.step(1); return s;
+}
+test('the Air: gusts come on time', () => {
+  for (const [stage, every] of [[1, 14], [2, 12], [3, 10]]) {
+    const { game, t, p } = sky(800, 588, 0, 0); t.enemies().length = 0; t.ev(`startWave(${stage})`); t.noSpawns(); const seen = []; let was = null, windy = 0, soon = 0;
+    for (let i = 1; i <= every * 2 * 60 + 330; i++) {
+      game.step(1); t.enemies().length = 0; const g = game.peek().gust; p.x = 800; p.y = 588; p.hp = 1e6;
+      if (g && !was) seen.push(i / 60); if (g && g.t < 2) soon++; if (g && g.t >= 2) windy++; was = g;
+    }
+    if (seen.length !== 2 || Math.abs(seen[0] - every) > 0.05 || Math.abs(seen[1] - 2 * every) > 0.05) return `stage ${stage}: warnings at ${seen}`;
+    if (Math.abs(soon - 240) > 4 || Math.abs(windy - 360) > 4) return `stage ${stage}: ${soon} frames of warning, ${windy} of wind`;
+  }
+});
+test('the Air: how hard a gust pushes', () => {
+  for (const [stage, far] of [[1, 210], [2, 270], [3, 330]]) {
+    const s = breeze(620, 588, stage), { game, p, e } = s, ex = e.x; game.step(110); if (p.x !== 620 || e.x !== ex) return 'pushed during the warning'; game.step(200);
+    if (Math.abs(p.x - 620 - far) > 6 || Math.abs(p.y - 588) > 1) return `stage ${stage}: you moved ${p.x - 620 | 0}, not ${far}`;
+    if (Math.abs(e.x - ex - far / 2) > 6) return `stage ${stage}: a walker moved ${e.x - ex | 0}, not ${far / 2}`;
+  }
+  const s = breeze(620, 588), x = s.e.x; s.e.mini = true; s.game.step(310); return s.e.x === x ? '' : 'a mini-boss was pushed';
+});
+test('the Air: you can walk against the wind', () => {
+  const s = breeze(800, 588, 3), { game, p } = s; game.step(118); game.press('ArrowLeft', true); game.step(60); return p.x < 760 ? '' : `from 800 to ${p.x | 0} in a second`;
+});
+test('the Air: the wind blows you and walkers off an edge', () => {
+  const s = breeze(800, 588), { game, t, p, e, over } = s; while (!over(p)) p.x++; p.x -= 30; e.x = p.x - 5; e.y = p.y; p.hp = p.maxHp = 100; p.safe = 0; let fell = 0;
+  for (let i = 0; i < 320; i++) { const f = p.fall > 0; game.step(1); if (p.fall > 0 && !f) fell++; }
+  if (fell !== 1) return `${fell} falls in one gust`; if (Math.abs(p.hp - 88) > 0.01) return `hp ${p.hp}`; return t.enemies().includes(e) ? 'the walker stayed on' : over(p) ? 'over the sky' : '';
+});
+test('the Air: no wind at the boss, once a gate is open, or on the way out', () => {
+  const s = sky(800, 588, 0, 0), { game, t } = s, q = () => game.peek().gust; t.ev('gustIn = 0'); game.step(1); if (!q()) return 'no gust to begin with';
+  t.ev('openExit()'); game.step(1); if (q()) return 'it goes on when the gate opens'; t.ev('gustIn = 0'); game.step(5); if (q()) return 'a new one while the gate is open';
+  const b = sky(800, 588, 0, 0, 'sproutle', 4); b.t.ev('gustIn = 0'); b.game.step(5); if (b.game.peek().gust) return 'wind at the boss';
+  const r = sky(800, 588, 0, 0); r.t.ev('gustIn = 0'); r.game.step(3); r.t.ev('leaveStage()'); return r.game.peek().gust ? 'it came along into the corridor' : '';
+});
+test('the old Cloud wind is only on the endless Cloud', () => {
+  const s = sky(800, 588, 0, 0), { game, t, p } = s; t.enemies().length = 0; let blew = 0;
+  for (let i = 0; i < 60 * 40; i++) { game.step(1); t.enemies().length = 0; if (t.ev('wind.left > 0')) blew++; } if (blew) return `it blew for ${blew} frames in the arena`;
+  const o = load(mapFiles.filter(f => !f.includes('cloud'))); o.game.seed(1); o.game.start('emberkit', 'cloud'); o.t.noSpawns(); let any = 0;
+  for (let i = 0; i < 60 * 40; i++) { o.game.step(1); o.game.peek().player.hp = 1e6; if (o.t.ev('wind.left > 0')) any++; } return any ? '' : 'the endless Cloud has lost its wind';
+});
+
+// ---- The look of the Air ----
+// The Sea's strict screen, which also refuses any number a real canvas would silently ignore, and counts the pictures drawn.
+function airScreen(t) {
+  seaScreen(t); t.ev(`{ const sound = (what, all) => { for (const n of all) if (typeof n === 'number' && !Number.isFinite(n)) throw new Error(what + ' with a number that is not finite'); };
+    for (const what of ['translate', 'rotate', 'scale', 'fillRect', 'moveTo', 'lineTo', 'arc', 'ellipse', 'drawImage']) { const was = ctx[what]; ctx[what] = (...all) => { sound(what, all); return was(...all); }; } }`);
+}
+test('every moment in the Air can be drawn', () => {
+  const moments = {
+    calm: '', warning: 'gust = { t: 1, a: 2, vx: 0, vy: 1 }', blowing: 'gust = { t: 3, a: 5, vx: 0, vy: 1 }',
+    'bridges shaking': `bridges.forEach(b => { if (b.kind !== '=') { b.state = 'shake'; b.t = 1; } })`,
+    'bridges falling': `bridges.forEach(b => { if (b.kind !== '=') { b.state = 'gone'; b.t = 0.6; } })`, 'bridges gone': `bridges.forEach(b => { if (b.kind !== '=') { b.state = 'gone'; b.t = 99; } })`,
+    wobbling: 'player.wobble = 0.2', 'you falling': 'player.fall = 0.35', 'you nearly down': 'player.fall = 0.001', 'just landed': 'player.safe = 0.9',
+    'monsters falling': `fallers = [0, 0.5, 0.99].map((t, i) => ({ x: player.x + i * 30, y: player.y, r: 14, id: 'sproutle', t }))`, 'gate open': 'exit = arena.gates[0]',
+  };
+  for (const stage of [1, 2, 3, 4]) for (const [name, code] of Object.entries(moments)) {
+    const { t, p } = sky(800, 588, 860, 588, 'sproutle', stage); airScreen(t); t.ev(`time = ${stage * 3.7}; gust = null; ${code}`);
+    for (const [w, h] of [[320, 400], [3840, 1080]]) for (const [x, y] of [[800, 588], [40, 40], [1560, 1050], [700, 300]]) {
+      screenSize(t, w, h); p.x = x; p.y = y; try { t.ev('draw()'); } catch (e) { return `stage ${stage}, ${name}, ${w} x ${h}, you at ${x},${y}: ${e.message}`; }
+    }
+    if (t.ev('arenaArt(arena).lava?.length ?? 0')) return 'its sky is drawn as lava'; if (!t.ev('!!arenaArt(arena).land')) return 'the islands have no picture of their own';
+  }
+});
+test('the Air: the view glides to where you land', () => {
+  const s = edge(8), { t, game, p } = s; screenSize(t, 100, 100); while (s.over(p)) p.y += 4; while (!s.over(p)) p.y += 4; p.y += 40; let was = t.ev('view()'), most = 0, moved = 0; // straight below the island, on a small screen: the view isn't held by the map's edge
+  for (let i = 0; i < 90; i++) { game.step(1); const now = t.ev('view()'), d = Math.hypot(now.x - was.x, now.y - was.y); most = Math.max(most, d); moved += d; was = now; }
+  if (game.peek().airLog.falls !== 1) return `${game.peek().airLog.falls} falls`;
+  return moved < 60 ? `the view only moved ${moved | 0}px: fix this test` : most > 14 ? `the view jumps ${most | 0}px in one frame` : '';
+});
+
 test('a test file that cannot share out its tests says so, instead of passing with nothing run', () => {
   for (const file of ['combat_tests.js', 'arena_tests.js']) { const env = { ...process.env, PART: '0' }; delete env.CLAIMS; if (require('child_process').spawnSync(process.execPath, [path.join(__dirname, file)], { env, stdio: 'ignore' }).status === 0) return `${file} ran nothing and passed`; }
   return '';

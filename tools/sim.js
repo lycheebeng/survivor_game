@@ -56,27 +56,35 @@ function playRun(env, starter, seed) {
   const held = new Set();
   let lava = false; // set once the map is picked
   const FEET = 20, wet = (x, y) => game.inSea(x, y + FEET); // like the game: you are in the sea when your feet are (never true on the other maps)
+  let air = null; // on the Air map: the wind that pushes now, the wind that is coming, and the bridges that shake
+  const noFoot = (x, y) => !!air && (!game.groundAt(x, y + FEET) || air.shaky.some(b => x > b.x && x < b.x + b.w && y + FEET > b.y && y + FEET < b.y + b.h)); // open sky, or a bridge about to fall
   function steer(dx, dy, sure = false) { // snap a wanted direction to the 8 arrow-key directions, pressing/releasing real keys
     const want = new Set();
     if (dx || dy) {
       let o = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4;
       if (!sure) { // like a player who can see the map: turn the least it takes so the next 50px stay dry and clear of walls
         const { x, y } = P().player;
-        const ahead = lava ? [10, 20, 30, 40, 50] : [50]; // the whole way, not just the end: lava can be narrower than 50px
-        const dry = a => ahead.every(d => { const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; return !game.solidAt(px, py) && !(lava && game.inLava(px, py)); });
+        const ahead = lava || air ? [10, 20, 30, 40, 50] : [50], speed = P().player.speed; // the whole way, not just the end: lava can be narrower than 50px
+        const dry = a => ahead.every(d => { const px = x + Math.cos(a) * d + (air ? air.vx * d / speed : 0), py = y + Math.sin(a) * d + (air ? air.vy * d / speed : 0); return !game.solidAt(px, py) && !(lava && game.inLava(px, py)) && !noFoot(px, py); });
         const splash = k => wet(x + Math.cos(o + k * Math.PI / 4) * 50, y + Math.sin(o + k * Math.PI / 4) * 50) ? 1.5 : 0; // it turns one step to stay out of the water, not more
         const turn = [0, 1, -1, 2, -2, 3, -3, 4].filter(k => dry(o + k * Math.PI / 4)).sort((a, b) => Math.abs(a) + splash(a) - Math.abs(b) - splash(b))[0];
         if (turn !== undefined) o += turn * Math.PI / 4;
       }
-      const sx = Math.round(Math.cos(o)), sy = Math.round(Math.sin(o));
+      const sx = Math.round(Math.cos(o)), sy = Math.round(Math.sin(o)); lastWay = o;
       if (sx > 0) want.add('ArrowRight'); if (sx < 0) want.add('ArrowLeft');
       if (sy > 0) want.add('ArrowDown'); if (sy < 0) want.add('ArrowUp');
     }
     for (const k of held) if (!want.has(k)) { key(k, false); held.delete(k); }
     for (const k of want) if (!held.has(k)) { key(k, true); held.add(k); }
   }
+  let lastWay = 0; // the way it last walked: a dash goes there
+  const lands = ({ x, y }, a) => !air || !noFoot(x + Math.cos(a) * 160, y + Math.sin(a) * 160); // is there ground where a dash that way ends?
+  function skyNow(s) { // what a player sees of the wind and the bridges
+    const g = s.gust, on = g && g.t >= game.AIR.warn, push = on && !g.spared;
+    return { vx: push ? g.vx : 0, vy: push ? g.vy : 0, toX: g ? Math.cos(g.a) : 0, toY: g ? Math.sin(g.a) : 0, shaky: s.bridges.filter(b => b.state === 'shake'), gone: s.bridges.filter(b => b.state !== 'up').length };
+  }
   function wayOut({ x, y }, canDash) { // the angle to the nearest dry ground; with a dash ready, one that also lands (160px on) dry
-    const dry = (a, d) => { const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; return !game.inLava(px, py) && !game.solidAt(px, py) && !wet(px, py); };
+    const dry = (a, d) => { const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d; return !game.inLava(px, py) && !game.solidAt(px, py) && !wet(px, py) && !noFoot(px, py); };
     const angles = [0, 1, 2, 3, 4, 5, 6, 7].map(k => k * Math.PI / 4), landing = angles.filter(a => dry(a, 160));
     for (let d = 16; d < 400; d += 16) for (const a of canDash && landing.length ? landing : angles) if (dry(a, d)) return a;
     return 0;
@@ -84,20 +92,29 @@ function playRun(env, starter, seed) {
   // When a gate opens, a player follows the arrow round the lava. The bot does it by numbering the tiles by steps to the gate.
   // A tile under water counts as 4 steps, so it takes the planks unless wading is much shorter.
   let gate = null, steps = null; const T = 32;
-  const walkable = (c, r) => !game.solidAt((c + 0.5) * T, (r + 0.5) * T) && !game.inLava((c + 0.5) * T, (r + 0.5) * T);
+  const walkable = (c, r) => !game.solidAt((c + 0.5) * T, (r + 0.5) * T) && !game.inLava((c + 0.5) * T, (r + 0.5) * T) && !noFoot((c + 0.5) * T, (r + 0.5) * T);
+  const rim = (c, r) => !!air && !(walkable(c + 1, r) && walkable(c - 1, r) && walkable(c, r + 1) && walkable(c, r - 1)); // next to the sky (or a wall): it keeps to the middle of a bridge
   function mapRoute(exit) {
-    gate = exit; steps = new Map(); const byStep = []; // byStep[d] = the tiles reached in d steps
+    gate = exit; const from = [];
+    for (let x = exit.x - exit.w / 2 + 16; x < exit.x + exit.w / 2; x += T) for (let y = exit.y - exit.h / 2 + 16; y < exit.y + exit.h / 2; y += T) from.push([Math.floor(x / T) + exit.inX, Math.floor(y / T) + exit.inY]);
+    numberFrom(from);
+  }
+  function numberFrom(from) { // give every tile its number of steps to the tiles in `from`
+    steps = new Map(); const byStep = []; // byStep[d] = the tiles reached in d steps
     const A = game.arenaSize(), add = (c, r, d) => { if (c >= 0 && r >= 0 && c * T < A.w && r * T < A.h && walkable(c, r)) (byStep[d] ??= []).push([c, r]); };
-    const next = (c, r, d) => add(c, r, d + (wet((c + 0.5) * T, (r + 0.5) * T) ? 4 : 1));
-    for (let x = exit.x - exit.w / 2 + 16; x < exit.x + exit.w / 2; x += T) for (let y = exit.y - exit.h / 2 + 16; y < exit.y + exit.h / 2; y += T) add(Math.floor(x / T) + exit.inX, Math.floor(y / T) + exit.inY, 0);
+    const next = (c, r, d) => add(c, r, d + (wet((c + 0.5) * T, (r + 0.5) * T) ? 4 : rim(c, r) ? 2 : 1));
+    for (const [c, r] of from) add(c, r, 0);
     for (let d = 0; d < byStep.length; d++) for (const [c, r] of byStep[d] || []) { // nearest first, so the first number a tile gets is its lowest
       if (steps.has(c + ',' + r)) continue;
       steps.set(c + ',' + r, d); next(c + 1, r, d); next(c - 1, r, d); next(c, r + 1, d); next(c, r - 1, d);
     }
   }
-  function runToGate(player, enemies) { // step to the neighbour tile nearest the gate, stepping round monsters in the way
+  function runToGate(player, enemies) {
+    if (steps.get(Math.floor(player.x / T) + ',' + Math.floor(player.y / T)) === 0) return steer(-gate.inX, -gate.inY, true); // in front of it: straight through
+    stepDown(player, enemies, gate);
+  }
+  function stepDown(player, enemies, goal) { // step to the neighbour tile with the lowest number, stepping round monsters in the way
     const c = Math.floor(player.x / T), r = Math.floor(player.y / T);
-    if (steps.get(c + ',' + r) === 0) return steer(-gate.inX, -gate.inY, true); // in front of it: straight through
     let best = null, low = Infinity;
     for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) {
       const n = steps.get((c + dc) + ',' + (r + dr)), x = (c + dc + 0.5) * T, y = (r + dr + 0.5) * T;
@@ -105,7 +122,26 @@ function playRun(env, starter, seed) {
       let cost = n; for (const e of enemies) if (Math.hypot(e.x - x, e.y - y) < e.r + 24) cost += 1.5;
       if (cost < low) { low = cost; best = [x - player.x, y - player.y]; }
     }
-    if (best) steer(best[0], best[1], true); else steer(gate.x - player.x, gate.y - player.y);
+    if (best) steer(best[0] - (air ? air.vx * 0.2 : 0), best[1] - (air ? air.vy * 0.2 : 0), true); else steer(goal.x - player.x, goal.y - player.y); // it leans into the wind
+  }
+  let walkTo = -1; // the tile it last worked out a way to, over the bridges
+  function goTo(player, o, enemies) { // straight there; in the Air over the bridges when there is sky between
+    const far = Math.hypot(o.x - player.x, o.y - player.y); let clear = true;
+    if (air) for (let d = 16; d < far && clear; d += 16) clear = !noFoot(player.x + (o.x - player.x) * d / far, player.y + (o.y - player.y) * d / far);
+    if (clear) return steer(o.x - player.x, o.y - player.y);
+    const c0 = Math.floor(o.x / T), r0 = Math.floor(o.y / T), key = c0 + r0 * 1000 + air.gone * 1e6;
+    if (key !== walkTo) { // the nearest tile to it that has ground (it may be flying)
+      walkTo = key; let from = []; for (let d = 0; d < 30 && !from.length; d++) for (let c = c0 - d; c <= c0 + d; c++) for (let r = r0 - d; r <= r0 + d; r++) if (Math.max(Math.abs(c - c0), Math.abs(r - r0)) === d && walkable(c, r)) from.push([c, r]);
+      gate = null; numberFrom(from);
+    }
+    if (steps.get(Math.floor(player.x / T) + ',' + Math.floor(player.y / T)) === 0) return steer(0, 0); // as near as it gets
+    stepDown(player, enemies, o);
+  }
+  function offTheEdge(player) { // which way leads away from the sky round it: more strongly on the side the wind blows to
+    let x = 0, y = 0; if (!air) return { x, y };
+    for (let k = 0; k < 16; k++) { const a = k * Math.PI / 8, dx = Math.cos(a), dy = Math.sin(a), down = Math.max(0, dx * air.toX + dy * air.toY), reach = 60 + 90 * down;
+      if (noFoot(player.x + dx * reach, player.y + dy * reach)) { x -= dx * (0.15 + 0.35 * down); y -= dy * (0.15 + 0.35 * down); } }
+    return { x, y };
   }
   const seen = (player, p) => Math.abs(p.x - player.x) < 400 && Math.abs(p.y - player.y) < 300; // on the screen, which is 800 x 600 here
   const inRing = (h, x, y) => Math.hypot(h.at.x - x, h.at.y - y - FEET) < game.SHARK.r + 6;
@@ -194,10 +230,10 @@ function playRun(env, starter, seed) {
     const cost = (dx, dy, enough) => { // stops counting at `enough`: that way has lost already
       let c = 0;
       for (let t = 0.1; t < 0.65; t += 0.1) {
-        const x = player.x + dx * player.speed * t, y = player.y + dy * player.speed * t;
+        const x = player.x + (dx * player.speed + (air ? air.vx : 0)) * t, y = player.y + (dy * player.speed + (air ? air.vy : 0)) * t;
         for (const hit of dangers) c += 2 * hit(x, y, t); // true counts as 1, false as 0
         for (const e of near) if (Math.hypot(e.x - x, e.y - y) < e.r + player.r + 6) c += 2; // no walking into another one
-        if (game.solidAt(x, y) || lava && game.inLava(x, y)) c += 3;
+        if (game.solidAt(x, y) || lava && game.inLava(x, y) || noFoot(x, y)) c += 3;
         if (wet(x, y)) c += 0.05; // slow, and there are sharks: enough to choose between two safe ways, no more
         if (c >= enough) return c;
       }
@@ -218,12 +254,15 @@ function playRun(env, starter, seed) {
   game.seed(seed);
   game.start(starter, onlyMap || undefined); // the whole run from the Volcano, or only the map you ask for
   const use = { Q: 0, W: 0, E: 0, R: 0, levelUps: 0 };
-  let spin = 1, onward = null; const bossTime = {}; // onward = what it carries into the corridor after the first boss
-  for (let i = 0; i < 60 * 1500; i++) { // 25 minutes of game time at most
+  let spin = 1; const bossTime = {}, onward = {}, sky = { lost: 0, byFall: 0 }; // onward = what it carries into the corridor after each boss; sky = the health it lost in the Air, and how much of that by falling
+  let before = null;
+  for (let i = 0; i < 60 * 2400; i++) { // 40 minutes of game time at most
     let s = P();
     lava = game.MAPS[s.map].pool === 'lava'; // the run changes maps; shallow water only slows, so the bot wades through it
     if (s.boss) (bossTime[s.map] ??= { from: s.time }).to = s.time;
-    if (!onward && s.calm && s.room && !s.room.view) onward = { level: s.player.level, coins: s.coins, clock: s.room.clock };
+    if (s.calm && s.room && !s.room.view) onward[s.map] ??= { level: s.player.level, coins: s.coins, clock: s.room.clock };
+    air = s.map === 'cloud' && s.bridges.length && !s.room ? skyNow(s) : null;
+    if (air) { const lost = before ? Math.max(0, before.hp - s.player.hp) : 0; sky.lost += lost; if (before && s.airLog.falls > before.falls) sky.byFall += lost; before = { hp: s.player.hp, falls: s.airLog.falls }; }
     if (s.state === 'VICTORY' || s.state === 'GAME_OVER') break;
     if (s.state === 'LEVEL_UP') { tap(String(1 + Math.floor(R() * s.choices.length))); use.levelUps++; continue; } // level-ups and wave rewards
     if (i % 600 === 0) spin = -spin;
@@ -232,6 +271,15 @@ function playRun(env, starter, seed) {
       const canDash = player.dashCd <= 0, a = wayOut(player, canDash);
       steer(Math.cos(a), Math.sin(a), true); game.step(1); // turn first: the dash goes the way you last moved
       if (canDash && ['PLAYING', 'WAVE_BREAK'].includes(P().state)) { tap('q'); use.Q++; }
+      continue;
+    }
+    if (air && player.fall > 0) { game.step(1); continue; } // falling: nothing to do
+    if (air && noFoot(player.x, player.y)) { // over the sky, or on a bridge that shakes: walk back to the nearest ground, or dash if walking takes too long
+      const time = Math.max(0, 0.32 - (player.wobble || 0)), walk = wayOut(player, false);
+      const near = [8, 16, 24, 32, 40, 48].find(d => !noFoot(player.x + Math.cos(walk) * d, player.y + Math.sin(walk) * d)) ?? 99;
+      const far = player.wobble > 0 && near > player.speed * time && player.dashCd <= 0, a = far ? wayOut(player, true) : walk;
+      steer(Math.cos(a), Math.sin(a), true); game.step(1);
+      if (far && lands(player, a) && ['PLAYING', 'WAVE_BREAK'].includes(P().state)) { tap('q'); use.Q++; }
       continue;
     }
     const hunters = wet(player.x, player.y) ? s.sharks.filter(h => h.prey === player && seen(player, h)) : []; // the fins coming for it; on dry ground they give up
@@ -250,26 +298,29 @@ function playRun(env, starter, seed) {
     // run from the crowd while circling, grab gems when calm, otherwise go find fights
     const shore = hunters.length && !s.exit ? wayOut(player, false) : null; // a shark is after it: walk to the nearest dry ground
     const away = s.exit ? null : shore !== null ? dodge(player, s, Math.cos(shore), Math.sin(shore)) : dodge(player, s, ax - ay * spin * 0.6, ay + ax * spin * 0.6);
-    if (away && away.dash) { steer(away.x, away.y, true); game.step(1); if (P().state === 'PLAYING') { tap('q'); use.Q++; } continue; }
+    if (away && away.dash && lands(player, Math.atan2(away.y, away.x))) { steer(away.x, away.y, true); game.step(1); if (P().state === 'PLAYING') { tap('q'); use.Q++; } continue; }
     if (away) steer(away.x, away.y, true);
     else if (s.exit) { if (gate !== s.exit) mapRoute(s.exit); runToGate(player, enemies); }
     else if (shore !== null) steer(Math.cos(shore), Math.sin(shore), true);
     else if (near) {
       let fx = ax - ay * spin * 0.6, fy = ay + ax * spin * 0.6;
-      const A = game.arenaSize();
+      const A = game.arenaSize(), off = offTheEdge(player);
       if (A) { // in a walled arena, a player can see the walls: lean back toward the middle instead of running into a corner
         const f = Math.hypot(fx, fy) || 1, edge = 350;
         fx /= f; fy /= f;
         fx += Math.max(0, edge - player.x) / edge - Math.max(0, player.x - (A.w - edge)) / edge;
         fy += Math.max(0, edge - player.y) / edge - Math.max(0, player.y - (A.h - edge)) / edge;
+        fx += off.x; fy += off.y;
       }
       steer(fx, fy);
     }
     else {
       const g = pickups.find(g => Math.hypot(g.x - player.x, g.y - player.y) < 300);
       const e = boss || enemies[0];
-      if (g) steer(g.x - player.x, g.y - player.y);
-      else if (e && closest > keep * 1.4) steer(e.x - player.x, e.y - player.y);
+      const off = offTheEdge(player);
+      if (g) goTo(player, g, enemies);
+      else if (e && closest > keep * 1.4) goTo(player, e, enemies);
+      else if (Math.hypot(off.x, off.y) > 0.3) steer(off.x, off.y);
       else steer(0, 0);
     }
     const slot = team.findIndex(m => m.skillCd <= 0);
@@ -279,14 +330,15 @@ function playRun(env, starter, seed) {
       if (P().state !== 'PLAYING' && P().state !== 'WAVE_BREAK') continue;
       tap('wer'[slot]); use['WER'[slot]]++;
     }
-    if (closest < 30 && player.hp < player.maxHp * 0.6 && player.dashCd <= 0) { tap('q'); use.Q++; }
+    if (closest < 30 && player.hp < player.maxHp * 0.6 && player.dashCd <= 0 && lands(player, lastWay)) { tap('q'); use.Q++; }
     game.step(1);
   }
   for (const k of held) key(k, false);
   const s = P();
-  const state = s.state === 'VICTORY' || s.state === 'GAME_OVER' ? s.state : 'TIMEOUT'; // still alive after 25 minutes
+  const state = s.state === 'VICTORY' || s.state === 'GAME_OVER' ? s.state : 'TIMEOUT'; // still alive after 40 minutes
   return { starter, map: s.map, seed, state, wave: s.wave, time: s.runTime + s.time, level: s.player.level, hp: Math.max(0, Math.round(s.player.hp)),
-           team: s.team.map(m => m.id), ...use, onward, fights: Object.values(bossTime).map(b => b.to - b.from) };
+           team: s.team.map(m => m.id), ...use, onward: Object.values(onward), fights: Object.values(bossTime).map(b => b.to - b.from),
+           air: s.map === 'cloud' ? { ...s.airLog, lost: Math.round(sky.lost), byFall: Math.round(sky.byFall) } : null };
 }
 
 const fmt = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -332,6 +384,7 @@ async function main() {
 function print(r, { x, crash }) {
   if (crash) console.log(`run ${r + 1} CRASHED:`, crash);
   if (x) console.log(`${String(r + 1).padStart(2)}. seed ${String(x.seed).padEnd(4)} ${x.starter.padEnd(9)} ${x.map.padEnd(8)} ${x.state.padEnd(9)} stage ${x.wave}  ${fmt(x.time).padStart(5)}  lvl ${String(x.level).padEnd(3)} hp ${String(x.hp).padEnd(4)}` +
-                     `team ${x.team.length}  Q${x.Q} W${x.W} E${x.E} R${x.R}  boss ${x.fights.map(fmt).join(' ') || '-'}${x.onward ? `  next map at lvl ${x.onward.level}, ${x.onward.coins} coins, ${fmt(x.onward.clock)}` : ''}`);
+                     `team ${x.team.length}  Q${x.Q} W${x.W} E${x.E} R${x.R}  boss ${x.fights.map(fmt).join(' ') || '-'}${x.onward.map(o => `  next map at lvl ${o.level}, ${o.coins} coins, ${fmt(o.clock)}`).join('')}` +
+                     (x.air ? `  Air: ${x.air.falls} falls (${x.air.byFall} of ${x.air.lost} hp lost), ${x.air.drops} of ${x.air.kills} monsters fell` : ''));
 }
 if (process.env.JOB) work(process.env.JOB === CHECK ? CHECK : +process.env.JOB); else main();
