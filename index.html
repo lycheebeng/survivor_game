@@ -1040,6 +1040,7 @@ const HIT_GROWS = { arena: 20, open: 50 };                                   // 
 const BOSS_LUNGE = { range: 260, windup: 0.8, time: 0.5, speed: 600, rest: 1.0, wait: [3, 5] };
 // A map's own boss. A map without a row here gets the giant and its charge (BOSS_LUNGE).
 // art = the start of its picture names; near = beyond this distance it speeds up; edge = how far off screen its middle may be when it starts a skill (above the screen you see its warning on the ground, not its body); wait = pause between skills, times `rage` after half health; roar = how long it roars at half health.
+// hp = this many times the health of other bosses, so you see all its skills before it falls.
 // Skills: range is from its centre to yours; lock = seconds of warning left when the aim stops following you; r = the circle it hits; dmg = share of its damage;
 // raged = only after half health; reach, sweep, half = how long the fire is, how far it turns and half its width (radians); hits = the most times one breath can hurt you, so a slowed boss can't hit you again and again with the same breath
 const BOSSES = { volcano: { name: 'Cindermane', art: 'boss/cindermane', near: 110, edge: 70, wait: [2, 3.5], rage: 0.75, roar: 1.0, skills: {
@@ -1049,7 +1050,7 @@ const BOSSES = { volcano: { name: 'Cindermane', art: 'boss/cindermane', near: 11
   // Tidemaw. pose = its own way to choose a picture; tint = its colours after half health.
   // geyser: `count` circles, one every `gap` seconds, each bursts `wait` seconds later. jet: a line of `reach` x `wide`; the wet line bursts `wait` seconds after it for `burst` of its damage.
   // tide: a wave `wide` thick closes from r to the middle in `close` seconds, with an opening of `gap` radians to each side of its middle; then a column bursts there
-  sea: { name: 'Tidemaw', art: 'boss/tidemaw', near: 110, edge: 70, wait: [2, 3.5], rage: 0.75, roar: 1.0, pose: tidePose, tint: { multiply: '#ff8aa0', glow: '#ff4a6a' }, skills: {
+  sea: { name: 'Tidemaw', art: 'boss/tidemaw', hp: 2, near: 110, edge: 70, wait: [1.4, 2.55], rage: 0.625, roar: 1.0, pose: tidePose, tint: { multiply: '#ff8aa0', glow: '#ff4a6a' }, skills: {
     geyser: { range: 400, windup: 0.6, lock: 0,   time: 1.4, rest: 1.2, r: 60, count: 5, gap: 0.35, wait: 0.9, dmg: 0.7, hits: 2 },
     jet:    { range: 350, windup: 1.0, lock: 0.5, time: 0.8, rest: 1.2, reach: 420, wide: 70, wait: 0.8, dmg: 0.9, burst: 0.6, hits: 1 },
     tide:   { range: 350, windup: 1.2, lock: 0,   time: 0,   rest: 1.4, r: 270, wide: 20, gap: Math.PI / 6, close: 2.6, dmg: 0.8, column: { r: 70, dmg: 0.9 }, raged: true } } } };
@@ -1058,7 +1059,7 @@ const RING = { max: 180, speed: 220, width: 10, dmg: 0.8 }; // an evolved slam: 
 const TRAIL = { r: 14, gap: 18, life: 2, dmg: 0.5 };         // an evolved leap drops a fire every `gap` px
 const LUNGE_BREAK = 200;  // a push at least this strong cancels a wind-up
 const SEA_SPIT = 0.5;      // on the beach a water shot hurts this many times as much: every monster there spits, from out of your reach
-const SEA_HIT = 0.55;      // and every normal monster there hits this many times as hard: its attacks, the water and the sharks come together (bot: 18 of 40 won; at 1 it won 3 of 20)
+const SEA_HIT = 0.5;       // and every normal monster there hits this many times as hard: its attacks, the water and the sharks come together (bot: 22 of 40 won; at 1, with an easier boss, 3 of 20)
 const MAX_ATTACKERS = 6;  // at most this many shoot, swoop or slam at once; leaps and mini-bosses don't count
 const PACK = { size: 2, range: 120, delay: 0.15 }; // when a fire monster leaps, this many others this close leap just after it
 
@@ -1086,6 +1087,7 @@ function startAttack(e, d) { // begins a wind-up if this monster may attack now;
   const tooFar = skills ? !skills.length : d - e.r > (e.boss ? BOSS_LUNGE : ATTACKS[kind]).range;
   if (e.lungeCd > 0 || tooFar || !onScreen(e, bossRow(e)?.edge) || (arena && !clearWalk(arena, e.x, e.y, player.x, player.y, 0))) return false;
   if (kind !== 'leap' && !e.mini && enemies.filter(takesTurn).length >= MAX_ATTACKERS) return false; // it waits its turn
+  if (e.boss && hazards.some(h => h.kind === 'tide')) return false; // its wave is still closing: while you run for the gap, nothing else comes from it
   if (skills) kind = e.last = pick(skills);
   if (kind === 'bubble' && e.mate?.hp > 0) e.mate.lungeCd = Math.max(e.mate.lungeCd, ATTACKS.bubble.gap); // a pair takes turns
   beginSkill(e, kind);
@@ -1360,7 +1362,7 @@ function spawnEnemy(id, isBoss = false) {
   const s = SPECIES[id];
   let x = player.x + Math.cos(ang) * dist, y = player.y + Math.sin(ang) * dist;
   if (arena) ({ x, y } = arenaSpawnPoint(arena, view(), viewW(), viewH(), s.r * (isBoss ? 3 : MINI.r)));
-  const hp = s.hp * (1 + time / 90) * (isBoss ? BOSS_HP_MULT : (TOUGH[s.type] || 1) * (wave === 1 ? WAVE1_HP : 1) * (arena ? STAGE_HP[wave] : 1));
+  const hp = s.hp * (1 + time / 90) * (isBoss ? BOSS_HP_MULT * (BOSSES[map]?.hp || 1) : (TOUGH[s.type] || 1) * (wave === 1 ? WAVE1_HP : 1) * (arena ? STAGE_HP[wave] : 1));
   const e = { id, boss: isBoss, x, y, born: time,
               r: s.r * (isBoss ? 3 : 1), hp, maxHp: hp,
               speed: isBoss ? 45 : (rand(55, 85) + time / 10) * (wave === 1 ? WAVE1_SPEED : 1) * PACE[s.type],

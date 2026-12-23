@@ -1156,10 +1156,10 @@ const MAW_WAIT = { geyser: 0.6, jet: 1.0, tide: 1.2 }; // how long each warning 
 const cast = (kind, dx, dy = 0, wet = false) => { const s = maw(dx, dy, wet); s.e.raged = kind === 'tide'; s.t.ev(`beginSkill(enemies[0], '${kind}')`); return s; }; // this skill's warning has just begun
 const onGround = (game, kind) => game.peek().hazards.filter(h => h.kind === kind);
 const hitsOn = (s, secs, each = () => {}) => { let n = 0, hp = s.p.hp; const at = []; for (let i = 0; i < secs * 60; i++) { each(i / 60); s.game.step(1); if (s.p.hp < hp - 1e-6) { n++; at.push(+(i / 60).toFixed(2)); } hp = s.p.hp; } return at; }; // when you lost health
-test('the Sea boss is Tidemaw, with the health of the old giant', () => {
+test('the Sea boss is Tidemaw, with its own three skills', () => {
   const { game, t } = load(); game.seed(1); game.start('emberkit', 'sea'); game.skipToWave(4);
   const said = t.ev('banner.text'), b = t.ev('boss'); if (!said.includes('Tidemaw') || said.includes('Torrentail')) return `banner: ${said}`;
-  const giant = t.ev('SPECIES.torrentail.hp * (1 + boss.born / 90) * BOSS_HP_MULT'); if (b.id !== 'torrentail' || Math.abs(b.maxHp - giant) > 1e-6) return `health ${b.maxHp}, not ${giant}`;
+  if (b.id !== 'torrentail') return `it is a ${b.id}`;
   return t.ev("Object.keys(bossRow(boss).skills).join()") === 'geyser,jet,tide' ? '' : 'other skills';
 });
 test('Tidemaw never uses the same skill twice in a row, and Closing Tide only after half health', () => {
@@ -1260,7 +1260,7 @@ test('Closing Tide: the ring and its gap stay where they were first shown, and c
   p.x += 500; n = until(game, () => !onGround(game, 'tide').length); return Math.abs((n + 60) / 60 - 2.6) < 0.06 ? '' : `it took ${(n + 60) / 60}s`;
 });
 test('Closing Tide: standing still is hit, out through the gap or a dash through the wave not at all', () => {
-  const at = hitsOn(cast('tide', 200), 5.2); if (at.length !== 1) return `standing still: hits at ${at}`; // in the very middle the column comes right after the wave, while you are still safe from the first hit
+  const at = hitsOn(cast('tide', 200), 4.7); if (at.length !== 1) return `standing still: hits at ${at}`; // in the very middle the column comes right after the wave, while you are still safe from the first hit; its next skill can hit from 4.8 s on
   const out = cast('tide', 200), g = out.e.gap, cx = out.p.x, cy = out.p.y; until(out.game, () => out.e.mode !== 'windup');
   const gone = hitsOn(out, 3.4, t => { const d = Math.min(330, t * 100); out.p.x = cx + Math.cos(g) * d; out.p.y = cy + Math.sin(g) * d; }); if (gone.length) return `through the gap at 100 px/s: hit at ${gone}`; // 100 px/s = wading
   const wrong = cast('tide', 200); until(wrong.game, () => wrong.e.mode !== 'windup'); const w = hitsOn(wrong, 2.6, t => { const d = Math.min(330, t * 100); wrong.p.x = cx - Math.cos(wrong.e.gap) * d; wrong.p.y = cy - Math.sin(wrong.e.gap) * d; }); if (w.length !== 1) return `away from the gap: hits at ${w}`;
@@ -1330,10 +1330,31 @@ for (const part of [0, 1, 2, 3]) test(`Tidemaw comes round every rock and ship t
   }
   return idle.length ? `${idle.length} of 10: ${idle.slice(0, 3).join('; ')}` : '';
 });
-test('at the Sea normal monsters hit for 55%, a boss and the other maps are as before', () => {
+test('at the Sea normal monsters hit for 50%, a boss and the other maps are as before', () => {
   const hit = (map, boss) => { const { game, t } = load(); game.seed(1); game.start('emberkit', map); t.ev('time = 120'); return t.spawnEnemy('drizzlet', boss).dmg; };
   const all = [hit('sea', false), hit('volcano', false), hit('cloud', false), hit('sea', true), hit('volcano', true)].map(d => +d.toFixed(3)).join();
-  return all === '7.7,14,10.4,35,35' ? '' : `hits for ${all}`;
+  return all === '7,14,10.4,35,35' ? '' : `hits for ${all}`;
+});
+test('Tidemaw has twice the health of other bosses, and only Tidemaw', () => {
+  for (const [map, id, times] of [['sea', 'torrentail', 2], ['volcano', 'blazefang', 1], ['cloud', 'galeraptor', 1]]) {
+    const { t } = duel(300, 0, 'emberkit', [], map); if (!t.ev(`!!SPECIES['${id}']`)) return `no ${id}`;
+    const e = t.spawnEnemy(id, true), plain = t.ev(`SPECIES['${id}'].hp * (1 + time / 90) * 10`);
+    if (Math.abs(e.maxHp / plain - times) > 1e-6 || e.hp !== e.maxHp) return `${map}: ${(e.maxHp / plain).toFixed(2)} times the health`;
+  }
+  return '';
+});
+test('Tidemaw waits 1.4 to 2.55 seconds between skills, and 0.625 times as long after half health', () => {
+  const pauses = raged => { const { game, e } = maw(250); e.raged = raged; const all = []; for (let i = 0; i < 100; i++) { Object.assign(e, { mode: 'rest', attack: 'geyser', modeLeft: 0.01 }); game.step(1); all.push(e.lungeCd); } return [Math.min(...all), Math.max(...all)]; };
+  for (const [raged, low, high] of [[false, 1.4, 2.55], [true, 0.875, 1.59375]]) { const [a, b] = pauses(raged); if (a < low - 1e-6 || b > high + 1e-6 || b - a < (high - low) / 2) return `raged ${raged}: ${a.toFixed(2)} to ${b.toFixed(2)}`; }
+  return '';
+});
+test('Tidemaw starts no other skill while its wave is still closing, and does right after', () => {
+  for (let seed = 1; seed <= 10; seed++) {
+    const { game, e } = cast('tide', 200); game.seed(seed); until(game, () => onGround(game, 'tide').length);
+    const n = until(game, () => e.mode === 'windup' || !onGround(game, 'tide').length, 300); if (e.mode === 'windup') return `seed ${seed}: ${e.attack} ${(n / 60).toFixed(2)}s after the wave began`;
+    if (until(game, () => e.mode === 'windup', 90) >= 90) return `seed ${seed}: no skill in the 1.5s after the wave`;
+  }
+  return '';
 });
 test('a test file that cannot share out its tests says so, instead of passing with nothing run', () => {
   for (const file of ['combat_tests.js', 'arena_tests.js']) { const env = { ...process.env, PART: '0' }; delete env.CLAIMS; if (require('child_process').spawnSync(process.execPath, [path.join(__dirname, file)], { env, stdio: 'ignore' }).status === 0) return `${file} ran nothing and passed`; }
