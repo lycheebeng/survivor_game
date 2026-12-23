@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sea arena: walk-around preview (throwaway prototype)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a1420; color: #e8eef5; font: 14px system-ui, sans-serif; }
+  canvas { display: block; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 14px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 0 12px; }
+  button { font: 600 14px system-ui, sans-serif; color: #e8eef5; background: rgba(12, 24, 38, .86); border: 1px solid #45627f; border-radius: 6px; padding: 8px 13px; cursor: pointer; }
+  button:hover { background: #1d3650; }
+  button:focus-visible { outline: 2px solid #ffd27a; outline-offset: 2px; }
+  button[aria-pressed=true] { background: #ffd27a; border-color: #ffd27a; color: #1a1408; }
+  #help { position: fixed; left: 14px; top: 12px; max-width: 290px; background: rgba(12, 24, 38, .82); border-radius: 6px; padding: 10px 13px; line-height: 1.5; }
+  #help b { color: #ffd27a; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="help"><b>Arrow keys</b> walk &nbsp; <b>Q</b> dash<br><b>W</b> wind push (shove monsters into the sea)<br>Step into the water to meet the sharks.</div>
+<div id="bar">
+  <button data-tide="0">Stage 1: low tide</button><button data-tide="1">Stage 2: half tide</button><button data-tide="2">Stage 3: high tide</button>
+  <button id="mapBtn">Whole map</button><button id="monBtn">Monsters</button>
+</div>
+<script>
+// THROWAWAY PROTOTYPE: shows the Sea arena idea (shipwreck beach, rising tide, sharks). Nothing here is game code.
+// Numbers worth arguing about are all in this table.
+const RULES = {
+  sharks: [3, 5, 7],        // how many fins at each tide
+  wade: 0.6,                // you move at 60% speed in water (same as the Sea today)
+  notice: 600,              // a shark this close to something in the water comes for it
+  patrol: 70, hunt: 250,    // its speeds, in pixels per second (you walk at 170)
+  warn: 1.0, lock: 0.3,     // the shadow grows for 1 s; for the last 0.3 s it stops following you (too short to wade clear: reach sand or dash)
+  biteRadius: 42, bite: 20, // damage to you
+  monsterShare: 0.5,        // monsters take half of that
+  rest: 3.5,                // seconds before the same shark hunts again
+};
+// # reef wall, ~ always deep, 1 floods at stage 2, 2 floods at stage 3, . always dry, = planks, S ship, R rock, P palm, G gate
+const GRID = [
+  '#######################GGGG#######################',
+  '#~~~~~~~~~~~~~~~~~~~~~~====~~~~~~~~~~~~~~~~~~~~~~#',
+  '#~~~~~~~~~~~~~~~~~~~~~~====~~~~~~~~~~~~~~~~~~~~~~#',
+  '#~~~~~1111111111~~~~~~~====~~~~~1111122211111~~~~#',
+  '#~~~1111222222111R~~~~~====~~~R111222222222111~~~#',
+  '#~~11RR222222222111~~~~====~~~111222.....222111~~#',
+  '#~~11222......22211~~~~====~~~1122.........2211~~#',
+  '#~~1122..P.....============~~11122.......P.2211~~#',
+  '#~~122.........============1111122.........2211~~#',
+  '#~~1122........============2211122.........2211~~#',
+  '#~~11222......222122222====222221222.....222111~~#',
+  '#~~111222===22222222..........22222222===2211R~~~#',
+  '#~~~11112===221222..............222112===1111~~~~#',
+  '#~~~~~111===11222P...............P2211===11~~~~~~#',
+  '#~~~~~~~1===1122..................2211===~~~~~~~~#',
+  'G==============....SSSSSSSSSSSS....==============G',
+  'G==============....SSSSSSSSSSSS....==============G',
+  'G==============....SSSSSSSSSSSS....==============G',
+  'G==============....SSSSSSSSSSSS....==============G',
+  '#~~~~~~11===1122..................2211===1~~~~~~~#',
+  '#~~~~1111===11222...............P22211===1111~~~~#',
+  '#~~111122===221222..............222222===22111~~~#',
+  '#~~1R2222===22222222..........22222222===222111~~#',
+  '#~~1222.......222122222====22222122........2211~~#',
+  '#~~122.........22111122============........2211~~#',
+  '#~~22...........2211111============.........221~~#',
+  '#~~122.P.......221111~~============........2211~~#',
+  '#~~1222......P22211~~~~====~~~~1122.......P2211~~#',
+  '#~~1122222.22222111~~~~====~~~~1112222..2222111~~#',
+  '#~~111122222221111~RR~~====~~~~~11122222222111~~~#',
+  '#~~~~11111111111~~~~~~~====~~~~~~R1111111111R~~~~#',
+  '#~~~~~~~~~~~~~~~~~~~~~~====~~~~~~~~~~~~~~~~~~~~~~#',
+  '#~~~~~~~~~~~~~~~~~~~~~~====~~~~~~~~~~~~~~~~~~~~~~#',
+  '#######################GGGG#######################',
+];
+const T = 32, COLS = GRID[0].length, ROWS = GRID.length, AW = COLS * T, AH = ROWS * T, PX = 3; // PX: size of one painted dot
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+const hash = (x, y) => { let n = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263); n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+const smooth = (x, y) => { const c = Math.floor(x), r = Math.floor(y), u = x - c, v = y - r, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v); return (hash(c, r) * (1 - a) + hash(c + 1, r) * a) * (1 - b) + (hash(c, r + 1) * (1 - a) + hash(c + 1, r + 1) * a) * b; };
+const tile = (x, y) => GRID[Math.floor(y / T)]?.[Math.floor(x / T)] ?? '#';
+
+// The ground as a height: 0 deep sea ... 3 always dry. The tide is one number, and everything below it is under water.
+const HEIGHT = { '~': 0, '#': 0, G: 0, '1': 1, '2': 2, '.': 3, S: 3, P: 3 };
+const base = GRID.map((row, r) => [...row].map((ch, c) => {
+  if (HEIGHT[ch] !== undefined) return HEIGHT[ch];
+  let sum = 0, n = 0; // under planks and rocks the ground carries on from its neighbours
+  for (let k = 1; k < 5 && !n; k++) for (const [a, b] of [[k, 0], [-k, 0], [0, k], [0, -k]]) { const h = HEIGHT[GRID[r + b]?.[c + a]]; if (h !== undefined) { sum += h; n++; } }
+  return n ? sum / n : 0;
+}));
+const GW = Math.ceil(AW / PX), GH = Math.ceil(AH / PX), field = new Float32Array(GW * GH), sand = new Uint8ClampedArray(GW * GH * 3);
+for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+  const wx = x * PX, wy = y * PX, fx = wx / T - 0.5, fy = wy / T - 0.5, c = Math.floor(fx), r = Math.floor(fy), u = fx - c, v = fy - r, b = (cc, rr) => base[Math.max(0, Math.min(ROWS - 1, rr))][Math.max(0, Math.min(COLS - 1, cc))];
+  const h = (b(c, r) * (1 - u) + b(c + 1, r) * u) * (1 - v) + (b(c, r + 1) * (1 - u) + b(c + 1, r + 1) * u) * v + (smooth(wx / 46, wy / 46) - 0.5) * 0.7 + (smooth(wx / 15, wy / 15) - 0.5) * 0.18;
+  const i = y * GW + x; field[i] = h;
+  const big = smooth(wx / 150 + 9, wy / 150), ripple = Math.sin(wy / 5 + smooth(wx / 40, wy / 24) * 9) * 0.5 + 0.5, fine = hash(x, y);
+  let l = 0.8 + big * 0.14 + ripple * 0.05 + fine * 0.05, R = 226 * l, G = 192 * l, B = 138 * l;
+  if (fine > 0.994) { R = 240; G = 232; B = 214; } else if (fine < 0.006) { R *= 0.62; G *= 0.6; B *= 0.62; } // shells and pebbles
+  const mark = Math.min(Math.abs(h - 1.5), Math.abs(h - 2.5)); // a line of seaweed left by the last high water: it shows how far the next tide will come
+  if (mark < 0.05 && smooth(wx / 7, wy / 7) > 0.5) { R = 74 + fine * 26; G = 88 + fine * 26; B = 52; }
+  sand[i * 3] = R; sand[i * 3 + 1] = G; sand[i * 3 + 2] = B;
+}
+// Light lines on the sea bed: the edges between random cells, in a square that repeats
+const CN = 128, caustic = new Float32Array(CN * CN), dots = Array.from({ length: 26 }, (_, i) => [hash(i, 71) * CN, hash(i, 72) * CN]);
+for (let y = 0; y < CN; y++) for (let x = 0; x < CN; x++) {
+  let a = 1e9, b = 1e9;
+  for (const [px, py] of dots) { let dx = Math.abs(x - px), dy = Math.abs(y - py); dx = Math.min(dx, CN - dx); dy = Math.min(dy, CN - dy); const d = Math.hypot(dx, dy); if (d < a) { b = a; a = d; } else if (d < b) b = d; }
+  caustic[y * CN + x] = b - a;
+}
+
+let time = 0, tide = 0, level = 0.5, zoom = 1, wholeMap = false, monstersOn = true, shakeAt = -9, eaten = 0, bitten = 0, gust = null, note = { text: '', until: 0 };
+const heightAt = (x, y) => field[Math.min(GH - 1, Math.max(0, Math.floor(y / PX))) * GW + Math.min(GW - 1, Math.max(0, Math.floor(x / PX)))];
+const wet = (x, y) => !'=G#'.includes(tile(x, y)) && heightAt(x, y) < level;
+const swim = (x, y) => x > 40 && y > 40 && x < AW - 40 && y < AH - 40 && heightAt(x, y) < level - 0.12 && !'SR'.includes(tile(x, y)); // sharks pass under the planks
+const solid = (x, y) => '#GSRP'.includes(tile(x, y));
+const blocked = (x, y, r) => solid(x - r, y - r) || solid(x + r, y - r) || solid(x - r, y + r) || solid(x + r, y + r);
+const move = (o, dx, dy, r) => { if (!blocked(o.x + dx, o.y, r)) o.x += dx; if (!blocked(o.x, o.y + dy, r)) o.y += dy; };
+const say = (text, s = 3) => { note = { text, until: time + s }; };
+
+const img = {}; for (const id of ['trainer_walk', 'drizzlet', 'sproutle', 'gustling']) { img[id] = new Image(); img[id].src = '../sprites/' + id + '.png'; }
+const player = { x: 25 * T, y: 21.4 * T, hp: 100, dirX: 0, dirY: 1, dash: 0, dashCd: 0, gustCd: 0, walked: 0, moving: false, hurt: 0 };
+const KINDS = [{ id: 'drizzlet', hp: 40, speed: 62, swims: true }, { id: 'sproutle', hp: 60, speed: 48 }, { id: 'gustling', hp: 34, speed: 74 }];
+let monsters = [], sharks = [], texts = [], drops = [];
+const randomSea = (near) => { for (let i = 0; i < 400; i++) { const x = near ? near.x + (Math.random() - 0.5) * 900 : Math.random() * AW, y = near ? near.y + (Math.random() - 0.5) * 900 : Math.random() * AH; if (swim(x, y)) return { x, y }; } return { x: 60, y: 60 }; };
+function newShark() { const p = randomSea(); return { ...p, a: Math.random() * 7, state: 'patrol', t: 0, rest: 1 + Math.random() * 2, goal: randomSea(), size: 0.9 + Math.random() * 0.25, trail: [] }; }
+function setTide(n) {
+  tide = n; while (sharks.length < RULES.sharks[n]) sharks.push(newShark()); sharks.length = RULES.sharks[n];
+  document.querySelectorAll('[data-tide]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tide == n));
+  say(['Low tide: lots of sand, few sharks', 'The tide is rising...', 'High tide: only the islands are safe'][n]);
+}
+const label = (x, y, text, color) => texts.push({ x, y, text, color, life: 0.9 });
+const splash = (x, y, n, v) => { for (let i = 0; i < n; i++) { const a = Math.random() * 7, s = v * (0.4 + Math.random()); drops.push({ x, y, z: 0, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.6, vz: v * (0.7 + Math.random() * 1.4), life: 1 }); } };
+
+function stepShark(s, dt) {
+  s.t += dt; s.rest -= dt;
+  const steer = (x, y, speed, turn) => {
+    let want = Math.atan2(y - s.y, x - s.x);
+    for (const off of [0, 0.5, -0.5, 1, -1, 1.7, -1.7, 2.6, -2.6]) if (swim(s.x + Math.cos(want + off) * 34, s.y + Math.sin(want + off) * 34)) { want += off; break; } // swim round the sand
+    let d = want - s.a; d = Math.atan2(Math.sin(d), Math.cos(d)); s.a += Math.max(-turn * dt, Math.min(turn * dt, d));
+    const nx = s.x + Math.cos(s.a) * speed * dt, ny = s.y + Math.sin(s.a) * speed * dt;
+    if (swim(nx, ny)) { s.x = nx; s.y = ny; } else { s.a += turn * dt * 1.5; if (!swim(s.x, s.y)) { s.x += (s.goal.x - s.x) * dt * 0.5; s.y += (s.goal.y - s.y) * dt * 0.5; } }
+  };
+  const gone = p => !p || (p !== player && p.hp <= 0) || !wet(p.x, p.y + 12);
+  if (s.state === 'patrol') {
+    if (Math.hypot(s.goal.x - s.x, s.goal.y - s.y) < 40 || s.t > 9) { s.goal = randomSea(Math.random() < 0.7 ? player : s); s.t = 0; } // they like to circle near you
+    steer(s.goal.x, s.goal.y, RULES.patrol * (Math.hypot(player.x - s.x, player.y - s.y) > RULES.notice ? 2 : 1), 1.6); // and hurry when far away
+    if (s.rest <= 0) {
+      const taken = p => sharks.some(o => o !== s && o.prey === p), far = p => Math.hypot(p.x - s.x, p.y - s.y);
+      const prey = !gone(player) && far(player) < RULES.notice && !taken(player) ? player : monsters.filter(m => !gone(m) && far(m) < RULES.notice * 0.6 && !taken(m)).sort((a, b) => far(a) - far(b))[0];
+      if (prey) { s.prey = prey; s.state = 'hunt'; s.t = 0; }
+    }
+  } else if (s.state === 'hunt') {
+    const p = s.prey; if (gone(p) || s.t > 6) { s.state = 'patrol'; s.prey = null; s.rest = 0.6; s.t = 0; return; }
+    steer(p.x, p.y + 12, RULES.hunt, 6);
+    if (Math.hypot(p.x - s.x, p.y + 12 - s.y) < 75) { s.state = 'warn'; s.t = 0; s.at = { x: p.x, y: p.y + 12 }; }
+  } else if (s.state === 'warn') {
+    if (s.t < RULES.warn - RULES.lock) { if (gone(s.prey)) { s.state = 'patrol'; s.prey = null; s.rest = 0.6; s.t = 0; return; } s.at = { x: s.prey.x, y: s.prey.y + 12 }; }
+    s.x += (s.at.x - s.x) * Math.min(1, dt * 6); s.y += (s.at.y - s.y) * Math.min(1, dt * 6);
+    if (s.t >= RULES.warn) {
+      s.state = 'bite'; s.t = 0; s.prey = null; splash(s.at.x, s.at.y, 26, 90); if (Math.hypot(s.at.x - player.x, s.at.y - player.y) < 500) shakeAt = time;
+      const hit = o => wet(o.x, o.y + 12) && Math.hypot(o.x - s.at.x, o.y + 12 - s.at.y) < RULES.biteRadius; // dry sand and planks are always safe
+      if (hit(player) && player.dash <= 0) { player.hp -= RULES.bite; player.hurt = 0.35; label(player.x, player.y - 30, '-' + RULES.bite, '#ff7a6a'); }
+      for (const m of monsters) if (hit(m)) { const d = RULES.bite * RULES.monsterShare; m.hp -= d; bitten++; m.hurt = 0.2; label(m.x, m.y - 20, '-' + d, '#ffe08a'); if (m.hp <= 0) eaten++; }
+    }
+  } else if (s.t > 0.85) { s.state = 'patrol'; s.t = 0; s.rest = RULES.rest; s.goal = randomSea(s); s.trail = []; }
+  s.trail.unshift([s.x, s.y]); if (s.trail.length > 34) s.trail.pop();
+}
+const keys = {};
+function step(dt) {
+  time += dt; const goal = tide + 0.5; level += Math.max(-dt * 0.3, Math.min(dt * 0.3, goal - level)); // the water creeps up; it never jumps
+  const p = player; let dx = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0), dy = (keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0); const len = Math.hypot(dx, dy);
+  p.dash -= dt; p.dashCd -= dt; p.gustCd -= dt; p.hurt -= dt; p.moving = len > 0; p.wet = wet(p.x, p.y + 20);
+  if (len) { p.dirX = dx / len; p.dirY = dy / len; }
+  const speed = p.dash > 0 ? 900 : len ? 170 * (p.wet ? RULES.wade : 1) : 0; move(p, p.dirX * speed * dt, p.dirY * speed * dt, 12); if (len) p.walked += speed * dt;
+  if (keys.KeyQ && p.dashCd <= 0) { p.dash = 0.18; p.dashCd = 4; }
+  if (keys.KeyW && p.gustCd <= 0) { p.gustCd = 3; gust = { x: p.x, y: p.y, t: 0 }; for (const m of monsters) { const d = Math.hypot(m.x - p.x, m.y - p.y); if (d < 210) { m.px = (m.x - p.x) / (d || 1) * 520; m.py = (m.y - p.y) / (d || 1) * 520; } } }
+  if (gust && (gust.t += dt) > 0.45) gust = null;
+  if (p.hp <= 0) { p.hp = 100; say('You would have died here. HP refilled.', 2.5); }
+  if (monstersOn && monsters.length < 16 && Math.random() < dt * 1.2) { // they wade out of the sea, off-screen
+    const q = randomSea(p); if (Math.hypot(q.x - p.x, q.y - p.y) > 380) monsters.push({ ...q, kind: KINDS[Math.floor(Math.random() * 3)], px: 0, py: 0, hurt: 0, cd: 0 }), monsters.at(-1).hp = monsters.at(-1).kind.hp;
+  }
+  for (const m of monsters) {
+    const d = Math.hypot(p.x - m.x, p.y - m.y) || 1, w = wet(m.x, m.y + 12), v = m.kind.speed * (w ? (m.kind.swims ? 1.5 : RULES.wade) : 1); m.wet = w; m.hurt -= dt; m.cd -= dt;
+    let vx = (p.x - m.x) / d * v, vy = (p.y - m.y) / d * v; for (const o of monsters) if (o !== m) { const e = Math.hypot(m.x - o.x, m.y - o.y); if (e < 26 && e > 0) { vx += (m.x - o.x) / e * 40; vy += (m.y - o.y) / e * 40; } }
+    const x = m.x, y = m.y; move(m, (vx + m.px) * dt, (vy + m.py) * dt, 9); if (Math.hypot(m.x - x, m.y - y) < v * dt * 0.3) move(m, -vy * dt, vx * dt, 9); m.px *= Math.exp(-dt * 5); m.py *= Math.exp(-dt * 5);
+    if (d < 24 && m.cd <= 0 && p.dash <= 0) { m.cd = 1; p.hp -= 3; p.hurt = 0.2; label(p.x, p.y - 30, '-3', '#ff7a6a'); }
+  }
+  monsters = monsters.filter(m => m.hp > 0); sharks.forEach(s => stepShark(s, dt));
+  texts = texts.filter(t => (t.life -= dt) > 0); for (const d of drops) { d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt; d.vz -= 420 * dt; } drops = drops.filter(d => d.z >= 0);
+}
+
+// ---------- drawing ----------
+const oval = (g, x, y, rx, ry, color) => { g.fillStyle = color; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); };
+const poly = (g, color, ...pts) => { g.fillStyle = color; g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.closePath(); g.fill(); };
+const line = (g, color, w, ...pts) => { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.stroke(); };
+const glows = {}; const glow = color => glows[color] ??= (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), q = g.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, color); q.addColorStop(0.35, color + '99'); q.addColorStop(1, color + '00'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); return c; })();
+const dotted = (w, h, k, paint) => { const c = document.createElement('canvas'); c.width = Math.ceil(w / k); c.height = Math.ceil(h / k); const g = c.getContext('2d'); g.scale(1 / k, 1 / k); paint(g); return { c, w, h }; }; // painted small and shown big, so it has the same chunky dots as the sprites
+const SHIP = { x: 25 * T, y: 17 * T, lamps: [[-168, -86], [-92, -62], [150, -52]] };
+const shipPic = dotted(540, 460, 2, g => { // the middle of its footprint is at 270, 380
+  g.translate(270, 380); g.lineJoin = 'round';
+  const hull = (pts, top, bottom) => { const q = g.createLinearGradient(0, top, 0, bottom); q.addColorStop(0, '#8a5f3c'); q.addColorStop(0.55, '#5b3b27'); q.addColorStop(1, '#2c1d18'); poly(g, q, ...pts); };
+  const planks = (pts, y0, y1, tilt) => { g.save(); g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.clip(); for (let y = y0; y < y1; y += 11) { line(g, 'rgba(20,11,9,.6)', 2, [-260, y - 260 * tilt], [260, y + 260 * tilt]); line(g, 'rgba(225,170,110,.16)', 2, [-260, y + 3 - 260 * tilt], [260, y + 3 + 260 * tilt]); } for (let i = 0; i < 26; i++) { const x = -250 + hash(i, 4) * 500, y = y0 + hash(i, 5) * (y1 - y0); g.fillStyle = 'rgba(18,10,8,.45)'; g.fillRect(x, y, 2, 10); } g.restore(); };
+  oval(g, 0, 58, 226, 34, 'rgba(20,16,30,.42)');
+  // ribs in the gap, where she broke in two
+  for (let i = 0; i < 5; i++) { const x = -14 + i * 19; g.strokeStyle = '#33211a'; g.lineWidth = 9; g.beginPath(); g.moveTo(x, 48); g.quadraticCurveTo(x - 17, 0, x + 4, -46 + i * 5); g.stroke(); g.strokeStyle = '#8d6544'; g.lineWidth = 4; g.beginPath(); g.moveTo(x - 1, 48); g.quadraticCurveTo(x - 19, 0, x + 2, -45 + i * 5); g.stroke(); }
+  poly(g, '#3a2720', [-40, 50], [88, 52], [92, 64], [-44, 66]);
+  // masts, behind the hull sides
+  const mast = (x0, y0, x1, y1, w) => { line(g, '#241712', w + 5, [x0, y0], [x1, y1]); line(g, '#77502f', w, [x0, y0], [x1, y1]); line(g, '#a97b4a', 2, [x0 - w / 3, y0], [x1 - w / 3, y1]); };
+  mast(-112, -40, -146, -290, 12); mast(-206, -212, -70, -248, 6);
+  poly(g, '#b9b39f', [-200, -208], [-76, -242], [-66, -170], [-84, -178], [-92, -118], [-112, -150], [-126, -104], [-144, -140], [-160, -92], [-176, -140], [-190, -128]); // torn sail
+  poly(g, '#8f8b80', [-200, -208], [-160, -219], [-152, -150], [-160, -92], [-176, -140], [-190, -128]); poly(g, '#d8d2bb', [-104, -234], [-76, -242], [-66, -170], [-84, -178], [-92, -130]);
+  line(g, 'rgba(30,20,18,.7)', 2, [-146, -286], [-232, -70]); line(g, 'rgba(30,20,18,.7)', 2, [-146, -286], [-44, -30]);
+  // stern half
+  poly(g, '#7d5a3a', [-214, -40], [-190, -66], [-26, -44], [-44, -4]); for (let i = 0; i < 6; i++) line(g, 'rgba(35,20,14,.5)', 2, [-206 + i * 3, -44 - i * 4], [-40 + i * 3, -10 - i * 6]);
+  const stern = [[-222, -44], [-128, -16], [-46, -4], [-34, 16], [-50, 26], [-30, 44], [-46, 66], [-196, 64], [-214, 34]]; hull(stern, -40, 66); planks(stern, -44, 72, 0.1);
+  hull([[-232, -112], [-128, -96], [-128, -14], [-222, -42]], -112, -14); planks([[-232, -112], [-128, -96], [-128, -14], [-222, -42]], -110, 0, 0.14);
+  poly(g, '#9a7046', [-236, -114], [-204, -136], [-104, -120], [-126, -96]); poly(g, '#6b4a30', [-128, -96], [-104, -120], [-104, -48], [-128, -14]);
+  for (const x of [-214, -188, -162]) { poly(g, '#1d130f', [x, -86 + (x + 214) * 0.14], [x + 18, -83 + (x + 214) * 0.14], [x + 18, -58 + (x + 214) * 0.14], [x, -61 + (x + 214) * 0.14]); poly(g, '#ffc566', [x + 3, -82 + (x + 214) * 0.14], [x + 15, -80 + (x + 214) * 0.14], [x + 15, -62 + (x + 214) * 0.14], [x + 3, -64 + (x + 214) * 0.14]); line(g, '#4a2f1d', 2, [x + 9, -82 + (x + 214) * 0.14], [x + 9, -62 + (x + 214) * 0.14]); }
+  line(g, '#c79a55', 4, [-234, -112], [-128, -96]); line(g, '#c79a55', 4, [-222, -42], [-128, -14], [-48, -3]);
+  // bow half, tipped the other way
+  poly(g, '#7d5a3a', [72, -24], [92, -54], [196, -78], [232, -66], [186, -44]); for (let i = 0; i < 4; i++) line(g, 'rgba(35,20,14,.5)', 2, [80 + i * 5, -30 - i * 6], [196 + i * 8, -52 - i * 6]);
+  const bow = [[66, -22], [120, -30], [186, -44], [238, -70], [226, -20], [200, 34], [160, 62], [84, 66], [94, 46], [70, 34], [86, 10]]; hull(bow, -60, 66); planks(bow, -56, 100, -0.12);
+  line(g, '#c79a55', 4, [68, -22], [120, -30], [186, -44], [238, -70]); line(g, '#241712', 11, [226, -64], [266, -112]); line(g, '#77502f', 6, [226, -64], [266, -112]);
+  poly(g, '#0f0b0c', [128, 2], [160, -6], [164, 22], [146, 34], [130, 26]); // a hole in her side
+  mast(140, -48, 158, -128, 9); poly(g, '#a97b4a', [152, -126], [156, -142], [160, -130], [165, -136], [164, -124]); // the other mast, snapped off
+  for (const [x, y] of SHIP.lamps) { line(g, '#1d1512', 3, [x, y + 14], [x, y - 10]); g.fillStyle = '#ffe3a0'; g.fillRect(x - 5, y - 8, 10, 12); g.fillStyle = '#ff9d3c'; g.fillRect(x - 3, y - 2, 6, 6); g.fillStyle = '#1d1512'; g.fillRect(x - 6, y - 11, 12, 3); }
+  // sand heaped against her
+  for (let i = 0; i < 15; i++) oval(g, -214 + i * 31, 64 + hash(i, 9) * 8, 26 + hash(i, 8) * 16, 9 + hash(i, 7) * 5, i % 2 ? '#c4a676' : '#b89a6c');
+});
+const palmPic = [0, 1].map(k => dotted(150, 150, 2, g => {
+  g.translate(75, 138); if (k) g.scale(-1, 1); oval(g, 6, 2, 24, 8, 'rgba(20,16,30,.4)');
+  for (let i = 0; i < 12; i++) { const u = i / 12, x = Math.sin(u * 1.5) * 24, y = -u * 84; g.fillStyle = i % 2 ? '#6d4a30' : '#8a6340'; g.fillRect(x - 6 + u * 2, y - 8, 12 - u * 4, 9); }
+  for (const [a, l, col] of [[-2.9, 54, '#1f5a45'], [-0.3, 54, '#1f5a45'], [-2.4, 50, '#2b7352'], [-0.8, 50, '#2b7352'], [2.8, 44, '#2f8058'], [0.35, 46, '#2f8058'], [-1.6, 40, '#3b9365']]) { const x = 24, y = -88, ex = x + Math.cos(a) * l, ey = y + Math.sin(a) * l * 0.7 + 14, mx = x + Math.cos(a) * l * 0.55, my = y + Math.sin(a) * l * 0.7 - 12; g.fillStyle = col; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(mx, my - 9, ex, ey); g.quadraticCurveTo(mx, my + 9, x, y); g.fill(); }
+  oval(g, 20, -82, 5, 5, '#5a3a22'); oval(g, 29, -81, 5, 5, '#6d482b');
+}));
+const rockPic = [0, 1, 2, 3].map(k => dotted(64, 92, 2, g => {
+  g.translate(16, 84); const h = 40 + k * 9, tip = 10 + k * 4;
+  poly(g, '#1d2835', [-5, 2], [2, -h * 0.55], [tip, -h], [26, -h * 0.5], [37, 2]); poly(g, '#3d5063', [-5, 2], [2, -h * 0.55], [tip, -h], [tip + 2, -h * 0.4], [15, 2]); poly(g, '#7d97a8', [2, -h * 0.55], [tip, -h], [tip - 1, -h * 0.6], [5, -h * 0.35]); poly(g, '#2c5a4c', [-5, 2], [-2, -9], [14, -6], [36, -8], [37, 2]);
+}));
+const over = document.createElement('canvas'); over.width = AW; over.height = AH; // planks, posts and gates: they never change, so they are painted once
+{ const g = over.getContext('2d'), at = (c, r) => GRID[r]?.[c] ?? '#';
+  GRID.forEach((row, r) => [...row].forEach((ch, c) => { const x = c * T, y = r * T;
+    if (ch === '=') {
+      const across = (r >= 15 && r <= 18) || !((c >= 23 && c <= 26) || (c >= 9 && c <= 11) || (c >= 38 && c <= 40)); // which way the pier runs
+      for (let k = 0; k < 4; k++) { const s = 0.8 + hash(c * 4 + k, r * (across ? 1 : 4) + (across ? 0 : k)) * 0.3, q = across ? hash(c * 4 + k, 3) : hash(r * 4 + k, 3), m = 0.78 + q * 0.3; g.fillStyle = `rgb(${150 * m},${112 * m},${76 * m})`; across ? g.fillRect(x + k * 8, y, 7, T) : g.fillRect(x, y + k * 8, T, 7); g.fillStyle = 'rgba(26,16,12,.85)'; across ? g.fillRect(x + k * 8 + 7, y, 1, T) : g.fillRect(x, y + k * 8 + 7, T, 1); if (s > 1.02) { g.fillStyle = 'rgba(26,16,12,.3)'; across ? g.fillRect(x + k * 8 + 2, y + 6, 1, 18) : g.fillRect(x + 6, y + k * 8 + 2, 18, 1); } }
+      const open = (dc, dr) => !'=G'.includes(at(c + dc, r + dr)); g.fillStyle = '#4d3524'; if (across) { if (open(0, -1)) g.fillRect(x, y, T, 4); if (open(0, 1)) { g.fillRect(x, y + T - 4, T, 4); g.fillStyle = 'rgba(12,20,34,.5)'; g.fillRect(x, y + T, T, 7); } } else { if (open(-1, 0)) g.fillRect(x, y, 4, T); if (open(1, 0)) g.fillRect(x + T - 4, y, 4, T); }
+    }
+    if (ch === 'G') { g.fillStyle = '#1a1410'; g.fillRect(x, y, T, T); g.fillStyle = '#6b4a30'; const side = r === 0 || r === ROWS - 1; for (let k = 0; k < 3; k++) side ? g.fillRect(x + 1 + k * 11, y, 9, T) : g.fillRect(x, y + 1 + k * 11, T, 9); g.fillStyle = '#3b4652'; side ? g.fillRect(x, y + 13, T, 5) : g.fillRect(x + 13, y, 5, T); }
+  })); }
+const posts = []; GRID.forEach((row, r) => [...row].forEach((ch, c) => { // lantern posts at the corners where piers meet the sand and the gates
+  if (ch !== '=') return; const corner = [[-1, -1], [1, -1], [-1, 1], [1, 1]].find(([a, b]) => !'=G'.includes(GRID[r][c + a]) && !'=G'.includes(GRID[r + b][c]));
+  if (corner || ((r === 4 || r === 29) && (c === 23 || c === 26)) || ((c === 5 || c === 44) && (r === 15 || r === 18))) posts.push({ x: (c + 0.5) * T + (corner ? corner[0] : c === 23 ? -1 : c === 26 ? 1 : 0) * 13, y: (r + 0.5) * T + (corner ? corner[1] : r === 15 ? -1 : r === 18 ? 1 : 0) * 13 });
+}));
+const props = [{ y: SHIP.y, draw: () => ctx.drawImage(shipPic.c, SHIP.x - 270, SHIP.y - 380, shipPic.w, shipPic.h) }];
+GRID.forEach((row, r) => [...row].forEach((ch, c) => {
+  if (ch === 'P') props.push({ x: (c + 0.5) * T, y: (r + 1) * T - 3, draw: () => ctx.drawImage(palmPic[c % 2].c, (c + 0.5) * T - 75, (r + 1) * T - 141, 150, 150) });
+  if (ch === 'R' || ch === '#') { const k = Math.floor(hash(c, r) * 4), jx = (hash(r, c) - 0.5) * 12; props.push({ x: (c + 0.5) * T, y: (r + 1) * T - 2, draw: () => { const x = c * T + jx, y = (r + 1) * T; ctx.drawImage(rockPic[k].c, x - 16, y - 84, 64, 92); ctx.fillStyle = 'rgba(214,240,246,.5)'; ctx.fillRect(x - 5 + Math.sin(time * 1.6 + c) * 2, y + 1, 42, 2); } }); }
+}));
+for (const q of posts) props.push({ x: q.x, y: q.y + 6, draw: () => { ctx.fillStyle = '#241811'; ctx.fillRect(q.x - 3, q.y - 24, 6, 30); ctx.fillStyle = '#7a5535'; ctx.fillRect(q.x - 2, q.y - 24, 2, 30); ctx.fillStyle = '#ffd98a'; ctx.fillRect(q.x - 4, q.y - 33, 8, 9); ctx.fillStyle = '#1c1512'; ctx.fillRect(q.x - 5, q.y - 35, 10, 2); } });
+
+let ground = null, groundData = null, dry = null, dryData = null;
+function drawGround(x0, y0, vw, vh) { // sand, and the sea over it: worked out dot by dot from the height and the tide
+  const k = wholeMap ? 2 : 1, D = PX * k, w = Math.ceil(vw / D) + 2, h = Math.ceil(vh / D) + 2, gx = Math.floor(x0 / D), gy = Math.floor(y0 / D);
+  if (!ground || ground.width !== w || ground.height !== h) { ground = document.createElement('canvas'); ground.width = w; ground.height = h; groundData = ground.getContext('2d').createImageData(w, h); groundData.data.fill(255); dry = document.createElement('canvas'); dry.width = w; dry.height = h; dryData = dry.getContext('2d').createImageData(w, h); }
+  const d = groundData.data, e = dryData.data, t1 = time * 7, t2 = time * 5;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const fx = Math.max(0, Math.min(GW - 1, (gx + x) * k)), fy = Math.max(0, Math.min(GH - 1, (gy + y) * k)), i = fy * GW + fx, o = (y * w + x) * 4;
+    const swell = Math.sin(time * 1.1 + fx * 0.045 + fy * 0.03) * 0.05, deep = level + swell - field[i]; let R = sand[i * 3], G = sand[i * 3 + 1], B = sand[i * 3 + 2];
+    if (deep > 0) {
+      const a = caustic[((fy + (t2 | 0)) & 127) * 128 + ((fx + (t1 | 0)) & 127)], b = caustic[((fy * 1.3 - t1 | 0) & 127) * 128 + ((fx * 1.3 + 40 - t2 | 0) & 127)], lines = a + b, u = Math.min(1, deep / 0.95), s = 1 - (1 - u) * (1 - u) * 0.88;
+      R += (14 - R) * s; G += (58 + 30 * (1 - u) - G) * s; B += (92 + 28 * (1 - u) - B) * s;
+      if (lines < 5.5) { const q = (1 - lines / 5.5) * (58 - 36 * u); R += q * 0.7; G += q; B += q; }
+      if (deep < 0.05 || (deep > 0.13 && deep < 0.165 && (a > 3))) { R += (232 - R) * 0.8; G += (246 - G) * 0.8; B += (248 - B) * 0.8; } // foam along the shore, and a second thin line behind it
+    } else if (deep > -0.16) { R *= 0.72; G *= 0.72; B *= 0.78; } // wet sand
+    d[o] = e[o] = R; d[o + 1] = e[o + 1] = G; d[o + 2] = e[o + 2] = B; e[o + 3] = deep > 0 ? 0 : 255;
+  }
+  ground.getContext('2d').putImageData(groundData, 0, 0); ctx.drawImage(ground, gx * D, gy * D, w * D, h * D);
+  dry.getContext('2d').putImageData(dryData, 0, 0); return () => ctx.drawImage(dry, gx * D, gy * D, w * D, h * D);
+}
+function drawBody(s) { // the shark under the water: a dark shape you can just make out
+  if (s.state === 'bite') return; ctx.save(); ctx.translate(s.x, s.y); ctx.scale(s.size, s.size); ctx.rotate(s.a); const w = Math.sin(time * (s.state === 'hunt' ? 14 : 5)) * 5;
+  ctx.fillStyle = s.state === 'patrol' ? 'rgba(4,16,30,.32)' : 'rgba(4,12,24,.7)'; ctx.beginPath(); ctx.moveTo(46, 0); ctx.quadraticCurveTo(26, -17, -4, -12); ctx.quadraticCurveTo(-30, -6, -46, w); ctx.lineTo(-64, w * 2 - 15); ctx.lineTo(-56, w * 1.6); ctx.lineTo(-64, w * 2 + 15); ctx.lineTo(-46, w); ctx.quadraticCurveTo(-30, 6, -4, 12); ctx.quadraticCurveTo(26, 17, 46, 0); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(14, -11); ctx.lineTo(-8, -31); ctx.lineTo(-6, -10); ctx.moveTo(14, 11); ctx.lineTo(-8, 31); ctx.lineTo(-6, 10); ctx.fill(); ctx.restore();
+  for (const side of [-1, 1]) { ctx.strokeStyle = 'rgba(222,244,250,.6)'; ctx.lineWidth = 2; ctx.beginPath(); s.trail.forEach(([x, y], i) => { const n = s.trail[i + 1] || [x, y], q = Math.atan2(y - n[1], x - n[0]) + Math.PI / 2, o = side * (4 + i * (s.state === 'hunt' ? 0.9 : 0.5)); if (i < 26) ctx.lineTo(x + Math.cos(q) * o, y + Math.sin(q) * o); }); ctx.stroke(); } // its wake
+}
+function drawFin(s) {
+  if (s.state === 'bite' || (s.state === 'warn' && s.t > 0.25)) return; const f = Math.cos(s.a) < 0 ? -1 : 1, thin = 0.55 + 0.45 * Math.abs(Math.cos(s.a)), up = s.state === 'warn' ? 1 - s.t / 0.25 : 1;
+  ctx.save(); ctx.translate(s.x, s.y); ctx.scale(f * s.size * thin * 1.5, s.size * 1.5); ctx.beginPath(); ctx.rect(-30, -40, 60, 40); ctx.clip(); ctx.translate(0, 30 * (1 - up));
+  ctx.fillStyle = '#4d6577'; ctx.beginPath(); ctx.moveTo(17, 1); ctx.quadraticCurveTo(6, -23, -14, -31); ctx.quadraticCurveTo(-7, -13, -13, 1); ctx.fill();
+  ctx.fillStyle = '#a9c0cc'; ctx.beginPath(); ctx.moveTo(17, 1); ctx.quadraticCurveTo(6, -23, -14, -31); ctx.quadraticCurveTo(1, -20, 7, 1); ctx.fill(); ctx.restore();
+  ctx.strokeStyle = 'rgba(232,248,252,.9)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(s.x, s.y + 1, 19 * thin + 4, 4 + Math.sin(time * 9), 0, 0, 7); ctx.stroke();
+}
+function drawWarn(s) { // the warning: a shadow that grows under you, inside a ring of the bite's true size
+  if (s.state !== 'warn') return; const R = RULES.biteRadius, { x, y } = s.at; ctx.save();
+  ctx.strokeStyle = s.t > RULES.warn - RULES.lock ? '#ff5a45' : '#ffd27a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.stroke();
+  for (let i = 0; i < 9; i++) { const a = i * 0.7 + s.t * 2, q = R * (0.3 + 0.6 * hash(i, 2)); ctx.strokeStyle = 'rgba(220,245,250,.8)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x + Math.cos(a) * q, y + Math.sin(a) * q, 2 + (s.t * 9 + i) % 4, 0, 7); ctx.stroke(); } ctx.restore();
+}
+function drawBite(s) { // it bursts straight up, jaws open, snaps them shut and sinks back
+  const u = s.t / 0.85, rise = Math.sin(Math.min(1, u * 1.08) * Math.PI) * 104, open = u < 0.42 ? 1 - u * 0.5 : Math.max(0, 0.79 - (u - 0.42) * 9), { x, y } = s.at;
+  for (let i = 0; i < 3; i++) { const q = 26 + u * 70 - i * 13; if (q > 0) { ctx.strokeStyle = `rgba(230,248,252,${(1 - u) * 0.8})`; ctx.lineWidth = 4 - i; ctx.beginPath(); ctx.ellipse(x, y, q, q * 0.6, 0, 0, 7); ctx.stroke(); } }
+  ctx.save(); ctx.beginPath(); ctx.rect(x - 90, y - 190, 180, 190); ctx.ellipse(x, y, 44, 15, 0, 0, Math.PI); ctx.clip(); ctx.translate(x, y - rise + 100); ctx.rotate(0.12);
+  ctx.fillStyle = '#24394b'; ctx.beginPath(); ctx.moveTo(-34, 40); ctx.quadraticCurveTo(-42, -40, -30, -72); ctx.lineTo(30, -72); ctx.quadraticCurveTo(42, -40, 34, 40); ctx.fill(); // body
+  ctx.fillStyle = '#dfe7ea'; ctx.beginPath(); ctx.moveTo(-4, 40); ctx.quadraticCurveTo(2, -30, 2, -70); ctx.lineTo(28, -70); ctx.quadraticCurveTo(38, -30, 28, 40); ctx.fill(); // pale belly
+  ctx.strokeStyle = '#172632'; ctx.lineWidth = 2; for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(-22 + i * 5, -46); ctx.quadraticCurveTo(-28 + i * 5, -34, -22 + i * 5, -22); ctx.stroke(); } // gills
+  poly(ctx, '#2f495e', [-34, -14], [-66, 16], [-32, 10]); poly(ctx, '#c6d2d8', [32, -14], [60, 14], [30, 10]); // side fins
+  oval(ctx, 0, -72, 28, 12 + open * 4, '#5d0f1c'); oval(ctx, 0, -70, 17, 8, '#24060d'); // throat
+  const teeth = (n, w, y0, h) => { for (let i = 0; i < n; i++) { const a = -w + (i + 0.5) * w * 2 / n; poly(ctx, '#fffdf2', [a - w / n, y0], [a, y0 + h], [a + w / n, y0]); } };
+  ctx.save(); ctx.translate(-26, -70); ctx.rotate(-open * 0.62 + 0.5); poly(ctx, '#24394b', [-9, 8], [-6, -40], [6, -56], [20, -46], [26, -2]); poly(ctx, '#7c1826', [2, 4], [8, -44], [18, -42], [25, 0]); for (let i = 0; i < 5; i++) poly(ctx, '#fffdf2', [19 + i * 1.4, -40 + i * 8], [30 + i, -35 + i * 8], [20 + i * 1.4, -32 + i * 8]); oval(ctx, 1, -22, 4, 4, '#05080c'); oval(ctx, 0, -23, 1.4, 1.4, '#fff'); ctx.restore(); // upper jaw
+  ctx.save(); ctx.translate(26, -70); ctx.rotate(open * 0.62 - 0.45); poly(ctx, '#dfe7ea', [9, 8], [8, -30], [-4, -42], [-15, -34], [-24, -2]); poly(ctx, '#8d2030', [-2, 4], [-5, -32], [-14, -30], [-23, 0]); for (let i = 0; i < 4; i++) poly(ctx, '#fffdf2', [-15 - i * 1.6, -30 + i * 8], [-25 - i, -26 + i * 8], [-16 - i * 1.6, -22 + i * 8]); ctx.restore(); // lower jaw
+  ctx.restore(); for (let i = 0; i < 12; i++) { const a = i / 12 * 6.28; oval(ctx, x + Math.cos(a) * 38, y + 3 + Math.sin(a) * 13, 9 * (1 - u) + 3, 6 * (1 - u) + 2, 'rgba(236,250,253,.85)'); }
+}
+function drawCreature(pic, sx, sy, size, x, y, foot, isWet, hurt) { // in water the legs are hidden and foam circles the waist
+  const cut = isWet ? size * 0.2 : 0, bob = isWet ? Math.sin(time * 4 + x) * 1.5 : 0; if (!isWet) oval(ctx, x, foot, size * 0.3, size * 0.11, 'rgba(15,14,30,.4)');
+  if (!pic.complete || !pic.naturalWidth) { oval(ctx, x, y, 12, 12, '#eee'); return; }
+  if (hurt) ctx.filter = 'brightness(3)'; ctx.drawImage(pic, sx, sy, size, size - cut, x - size / 2, y - size / 2 + cut * 0.6 + bob, size, size - cut); ctx.filter = 'none';
+  if (isWet) { ctx.strokeStyle = 'rgba(226,246,250,.85)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(x, y + size / 2 - cut * 0.4 + bob, size * 0.31 + Math.sin(time * 5), size * 0.1, 0, 0, 7); ctx.stroke(); }
+}
+let light = null;
+function draw() {
+  const W = canvas.width, H = canvas.height; zoom = wholeMap ? Math.min(W / AW, H / AH) : Math.max(1, Math.min(W / 1000, H / 560)); const VW = W / zoom, VH = H / zoom, fit = (v, size, view) => view >= size ? size / 2 : Math.max(view / 2, Math.min(size - view / 2, v));
+  const st = time - shakeAt, sh = st < 0.3 ? 5 * (1 - st / 0.3) * Math.sin(st * 60) : 0, cx = fit(player.x, AW, VW) + sh, cy = fit(player.y, AH, VH) + sh * 0.5, x0 = cx - VW / 2, y0 = cy - VH / 2;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#0a1420'; ctx.fillRect(0, 0, W, H); ctx.imageSmoothingEnabled = false; ctx.setTransform(zoom, 0, 0, zoom, Math.round(-x0 * zoom), Math.round(-y0 * zoom));
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, AW, AH); ctx.clip();
+  const drawDry = drawGround(x0, y0, VW, VH); sharks.forEach(drawBody); for (const s of sharks) if (s.state === 'warn') oval(ctx, s.at.x, s.at.y, RULES.biteRadius * s.t / RULES.warn, RULES.biteRadius * s.t / RULES.warn, 'rgba(3,8,18,.75)'); drawDry(); sharks.forEach(drawWarn); ctx.drawImage(over, 0, 0);
+  const seen = o => o.x === undefined || (o.x > x0 - 80 && o.x < x0 + VW + 80 && o.y > y0 - 20 && o.y < y0 + VH + 150), list = props.filter(seen);
+  for (const s of sharks) list.push({ y: s.y, draw: () => tile(s.x, s.y) !== '=' && drawFin(s) }); for (const s of sharks) if (s.state === 'bite') list.push({ y: s.at.y + 8, draw: () => drawBite(s) });
+  for (const m of monsters) list.push({ y: m.y + 14, draw: () => drawCreature(img[m.kind.id], 0, 0, 32, m.x, m.y, m.y + 14, m.wet, m.hurt > 0) });
+  const p = player, row = Math.abs(p.dirX) > Math.abs(p.dirY) ? (p.dirX > 0 ? 1 : 3) : p.dirY > 0 ? 0 : 2, frame = p.moving ? Math.floor(p.walked / 16) % 8 : 2;
+  list.push({ y: p.y + 20, draw: () => { ctx.globalAlpha = p.dash > 0 ? 0.5 : 1; drawCreature(img.trainer_walk, frame * 48, row * 48, 48, p.x, p.y, p.y + 20, p.wet, p.hurt > 0.2); ctx.globalAlpha = 1; } });
+  list.sort((a, b) => a.y - b.y).forEach(o => o.draw());
+  for (const d of drops) { ctx.fillStyle = '#e4f7fb'; ctx.fillRect(d.x, d.y - d.z, 3, 3); }
+  if (gust) { const u = gust.t / 0.45; ctx.strokeStyle = `rgba(214,255,240,${1 - u})`; for (let i = 0; i < 3; i++) { ctx.lineWidth = 5 - i; ctx.beginPath(); ctx.arc(gust.x, gust.y, 30 + u * 180 - i * 14 > 0 ? 30 + u * 180 - i * 14 : 1, i + u * 3, i + u * 3 + 4.6); ctx.stroke(); } }
+  // moonlight: a cold dim base, warm lanterns, and enough light on creatures and fins to read them
+  const K = 4, w = Math.ceil(VW / K) + 4, h = Math.ceil(VH / K) + 4; if (!light) light = document.createElement('canvas'); if (light.width !== w || light.height !== h) { light.width = w; light.height = h; } const g = light.getContext('2d'); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.fillStyle = '#6a7ba6'; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'lighter';
+  const lamp = (x, y, r, color, a) => { g.globalAlpha = a; g.drawImage(glow(color), (x - r - x0) / K, (y - r - y0) / K, r * 2 / K, r * 2 / K); }, flick = 0.9 + 0.06 * Math.sin(time * 6) + 0.04 * Math.sin(time * 15);
+  lamp(p.x, p.y, 260, '#ffffff', 0.38); for (const [x, y] of SHIP.lamps) { lamp(SHIP.x + x, SHIP.y + y, 90, '#ffd08a', flick); lamp(SHIP.x + x, SHIP.y + y + 70, 270, '#ff9d45', 0.62 * flick); } for (const q of posts) lamp(q.x, q.y - 20, 130, '#ffa552', 0.6 * flick);
+  for (const m of monsters) lamp(m.x, m.y, 70, '#ffffff', 0.6); for (const s of sharks) lamp(s.x, s.y, s.state === 'patrol' ? 80 : 120, '#ffffff', s.state === 'patrol' ? 0.55 : 0.7);
+  ctx.globalCompositeOperation = 'multiply'; ctx.imageSmoothingEnabled = true; ctx.drawImage(light, x0, y0, w * K, h * K); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.32 * flick; for (const [x, y] of SHIP.lamps) ctx.drawImage(glow('#ff9d45'), SHIP.x + x - 40, SHIP.y + y - 40, 80, 80); for (const q of posts) ctx.drawImage(glow('#ff9d45'), q.x - 24, q.y - 52, 48, 48);
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.restore(); ctx.textAlign = 'center'; ctx.font = 'bold 15px system-ui'; for (const t of texts) { ctx.globalAlpha = Math.min(1, t.life * 2); ctx.fillStyle = '#0a1018'; ctx.fillText(t.text, t.x + 1, t.y - (0.9 - t.life) * 30 + 1); ctx.fillStyle = t.color; ctx.fillText(t.text, t.x, t.y - (0.9 - t.life) * 30); } ctx.globalAlpha = 1;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (!wholeMap) { const q = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.45, W / 2, H / 2, Math.hypot(W, H) * 0.56); q.addColorStop(0, 'rgba(4,8,20,0)'); q.addColorStop(1, 'rgba(4,8,20,.55)'); ctx.fillStyle = q; ctx.fillRect(0, 0, W, H); if (p.hurt > 0) { ctx.fillStyle = `rgba(190,20,10,${p.hurt * 0.6})`; ctx.fillRect(0, 0, W, H); } }
+  const bx = W - 234; ctx.fillStyle = 'rgba(12,24,38,.82)'; ctx.fillRect(bx, 12, 220, 62); ctx.textAlign = 'left'; ctx.font = '600 14px system-ui'; ctx.fillStyle = '#e8eef5'; ctx.fillText('HP ' + Math.ceil(p.hp), bx + 12, 34); ctx.fillStyle = '#33465a'; ctx.fillRect(bx + 74, 23, 134, 12); ctx.fillStyle = '#e2543f'; ctx.fillRect(bx + 74, 23, 1.34 * Math.max(0, p.hp), 12); ctx.fillStyle = '#e8eef5'; ctx.fillText('Monsters bitten: ' + bitten + '   eaten: ' + eaten, bx + 12, 60);
+  if (note.until > time) { ctx.textAlign = 'center'; ctx.font = '700 24px system-ui'; ctx.globalAlpha = Math.min(1, (note.until - time) * 2); ctx.fillStyle = '#081018'; ctx.fillText(note.text, W / 2 + 2, H * 0.2 + 2); ctx.fillStyle = '#fff3d6'; ctx.fillText(note.text, W / 2, H * 0.2); ctx.globalAlpha = 1; }
+}
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code.startsWith('Arrow')) e.preventDefault(); }); addEventListener('keyup', e => { keys[e.code] = false; }); addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+document.querySelectorAll('[data-tide]').forEach(b => b.onclick = () => { setTide(+b.dataset.tide); b.blur(); });
+document.getElementById('mapBtn').onclick = e => { wholeMap = !wholeMap; e.target.setAttribute('aria-pressed', wholeMap); e.target.blur(); };
+const monBtn = document.getElementById('monBtn'); monBtn.setAttribute('aria-pressed', true); monBtn.onclick = () => { monstersOn = !monstersOn; if (!monstersOn) monsters = []; monBtn.setAttribute('aria-pressed', monstersOn); monBtn.blur(); };
+const resize = () => { canvas.width = innerWidth; canvas.height = innerHeight; }; addEventListener('resize', resize); resize(); setTide(0);
+let last = 0; function loop(now) { const dt = Math.min(0.05, (now - last) / 1000); last = now; step(dt); draw(); requestAnimationFrame(loop); } requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -1,11 +1,21 @@
 // Arena tests that need a running game: node tools/arena_tests.js  (exit code 1 if any fail)
 // They load index.html the same way tools/sim.js does, then reach inside the game script to set up a scene.
+// All tests: 4 processes side by side, each doing every 4th test. Only some: node tools/arena_tests.js wading
+const only = process.argv[2] || '', PARTS = 4;
+if (!only && !process.env.PART) {
+  const part = i => new Promise(done => {
+    let out = ''; const p = require('child_process').spawn(process.execPath, [__filename], { env: { ...process.env, PART: String(i) }, stdio: ['ignore', 'pipe', 'inherit'] });
+    p.stdout.on('data', d => { out += d; }); p.on('close', code => done({ out, code }));
+  });
+  Promise.all(Array.from({ length: PARTS }, (_, i) => part(i))).then(all => { for (const a of all) process.stdout.write(a.out); process.exit(all.every(a => a.code === 0 && a.out) ? 0 : 1); });
+  return;
+}
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
 const mapFiles = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => fs.readFileSync(path.join(root, m[1]), 'utf8'));
-const peek = '\n;globalThis.__t = { UPGRADES, WARES, COINS, pickSpawnSpecies, lavaLean, enterRoom, xpNeeded, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, cameraFor, zoomFor, arena: () => arena };';
+const peek = '\n;globalThis.__t = { UPGRADES, WARES, COINS, pickSpawnSpecies, lavaLean, enterRoom, xpNeeded, spawnEnemy, dropLoot, hitEnemy, PAIRS, TIERS, SKILLS, coins: () => coins, setCoins: n => { coins = n; }, stageRewards, enemies: () => enemies, effects: () => effects, solidAt, inLava, cameraFor, zoomFor, arena: () => arena, arenas: () => ARENAS };';
 
 function load({ W = 800, H = 600, maps = true } = {}) {
   const noop = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => {}), set: (t, k, v) => ((t[k] = v), true) });
@@ -26,7 +36,11 @@ function load({ W = 800, H = 600, maps = true } = {}) {
 }
 
 const results = [];
-function test(name, fn) { try { const msg = fn(); results.push([!msg, name, msg || ''])} catch (e) { results.push([false, name, 'crashed: ' + e.message]); } }
+let count = 0;
+function test(name, fn) {
+  if (only ? !name.includes(only) : count++ % PARTS !== Number(process.env.PART)) return;
+  try { const msg = fn(); results.push([!msg, name, msg || ''])} catch (e) { results.push([false, name, 'crashed: ' + e.message]); }
+}
 
 test('spawns on a big screen are open, off-screen and close to the screen edge', () => {
   const { game, t } = load({ W: 1920, H: 1080 });
@@ -479,6 +493,134 @@ test('light from lava: shadows and lit edges point away from the nearest lava, a
   if (!(near.x > 0.95 && Math.abs(near.y) < 0.1)) return `right of the lava it points to ${near.x}, ${near.y}`;
   if (!(below.y > 0.95)) return `below the lava it points to ${below.x}, ${below.y}`;
   return near.k > 0.2 && near.k <= 1 && far.k === 0 ? '' : `strength near ${near.k}, far ${far.k}`;
+});
+
+// ---- The Sea: a closed beach (maps/sea.js), played like the Volcano ----
+const without = (...names) => load({ maps: f => !names.some(n => f.includes(`ARENAS.${n} =`)) });
+const seaMap = () => load().t.arenas().sea;
+function beach(n = 1, seed = 1, screen = {}) { const env = load(screen); env.game.seed(seed); env.game.start('emberkit', 'sea'); if (n > 1) env.game.skipToWave(n); quiet(env.game); return env; }
+test('the Sea is a closed arena with four gates', () => {
+  const A = seaMap(); if (!A) return 'no Sea arena';
+  if (A.rows !== 34 || A.cols !== 50 || A.grid.some(row => row.length !== 50)) return `${A.cols}x${A.rows} tiles`;
+  const open = A.grid.flatMap((row, r) => [...row].filter((ch, c) => (!r || !c || r === 33 || c === 49) && !'#G'.includes(ch)));
+  if (open.length) return `holes in the wall: ${open}`;
+  const sides = [A.grid[0], A.grid[33], A.grid.map(row => row[0]).join(''), A.grid.map(row => row[49]).join('')].map(x => x.split('G').length - 1);
+  if (sides.join() !== '4,4,4,4' || A.grid.join('').split('G').length !== 17) return `gate tiles per side: ${sides}`;
+  return A.sea && A.grid[A.start[1]][A.start[0]] === '.' ? '' : 'the start is not dry sand';
+});
+test('Sea monsters come out of deep water on all sides, where you cannot see them', () => {
+  const { t } = load(), A = t.arenas().sea; if (!A) return 'no Sea arena';
+  const V = A.grid.flatMap((row, r) => [...row].flatMap((ch, c) => ch === 'V' ? [[c, r]] : []));
+  if (V.length !== 18 || A.spawns.length !== 18) return `${V.length} bubbling spots`;
+  const shallow = V.filter(([c, r]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([a, b]) => '~V'.includes(A.grid[r + b][c + a])).length < 3);
+  if (shallow.length) return `not in deep water: ${shallow.join(' ')}`;
+  for (const [W, H] of [[1120, 620], [800, 600]]) for (let r = 1; r < 33; r++) for (let c = 1; c < 49; c++) {
+    const cam = t.cameraFor(A, { x: (c + 0.5) * 32, y: (r + 0.5) * 32 }, W, H);
+    const hidden = A.spawns.filter(p => Math.abs(p.x - cam.x) > W / 2 || Math.abs(p.y - cam.y) > H / 2).length;
+    if (hidden < 6) return `only ${hidden} hidden from tile ${c},${r} in ${W}x${H}`;
+  }
+  return '';
+});
+test('in the Sea, monsters appear unseen in any window, and never in a wall', () => {
+  for (const [W, H] of [[320, 400], [1280, 720], [900, 1600], [3840, 1080]]) {
+    const { game, t } = beach(1, 1, { W, H }), A = t.arena(), z = t.zoomFor(W, H), p = game.peek().player; if (!A) return 'no Sea arena';
+    for (let r = 1; r < 33; r += 2) for (let c = 1; c < 49; c += 2) for (const giant of [false, true]) {
+      p.x = (c + 0.5) * 32; p.y = (r + 0.5) * 32; t.enemies().length = 0;
+      const e = t.spawnEnemy('emberkit', giant), cam = t.cameraFor(A, p, W / z, H / z);
+      if (t.solidAt(A, e.x, e.y)) return `in a wall at ${e.x},${e.y}`;
+      if (Math.abs(e.x - cam.x) - e.r < W / z / 2 && Math.abs(e.y - cam.y) - e.r < H / z / 2) return `${W}x${H}: seen appearing from tile ${c},${r}`;
+    }
+  }
+  return '';
+});
+const tileMiddle = (A, ch) => { const r = A.grid.findIndex(row => row.includes(ch)); return [(A.grid[r].indexOf(ch) + 0.5) * 32, (r + 0.5) * 32]; };
+test('sea water does not burn like lava', () => {
+  const { t } = load(), { sea, volcano } = t.arenas(); if (!sea) return 'no Sea arena';
+  const burns = [...'~12V'].filter(ch => t.inLava(...tileMiddle(sea, ch), sea));
+  return burns.length ? `burns on ${burns}` : t.inLava(...tileMiddle(volcano, '~'), volcano) ? '' : 'the lava of the Volcano went cold';
+});
+test('the ship, rocks and palms block your way', () => {
+  const { t } = load(), A = t.arenas().sea; if (!A) return 'no Sea arena';
+  const open = [...'SRP'].filter(ch => !t.solidAt(A, ...tileMiddle(A, ch)));
+  return open.length ? `you can walk through ${open}` : '';
+});
+test('the Sea sends some evolved monsters, more in each stage; the Volcano still none', () => {
+  const share = (map, n) => { const { game, t } = load(); game.seed(1); game.start('emberkit', map); if (n > 1) game.skipToWave(n);
+    let k = 0; for (let i = 0; i < 1000; i++) if (!game.BASE_FORMS.includes(t.pickSpawnSpecies())) k++; return k / 1000; };
+  const got = [1, 2, 3, 4].map(n => share('sea', n)), want = [0.1, 0.2, 0.3, 0.3];
+  return got.every((x, i) => Math.abs(x - want[i]) < 0.04) && share('volcano', 3) === 0 ? '' : `shares ${got}`;
+});
+test('without maps/sea.js, or without the corridor, the Sea is the old endless map', () => {
+  if (!load().t.arenas().sea) return 'no Sea arena to begin with';
+  for (const gone of ['sea', 'backstage']) {
+    const { game, t } = without(gone);
+    if (t.arenas().sea) return `still an arena without ${gone}.js`;
+    if (gone === 'sea' && !t.arenas().volcano) return 'the Volcano lost its arena too';
+    game.seed(4); game.start('drizzlet', 'sea'); game.step(3600);
+    if (t.arena() || game.peek().time < 1) return `the endless Sea did not run without ${gone}.js`;
+  }
+  return '';
+});
+
+const wetShare = (game, A, level) => { let wet = 0, all = 0; for (let y = 34; y < A.h - 32; y += 6) for (let x = 34; x < A.w - 32; x += 6) { all++; if (game.inSea(x, y, level)) wet++; } return wet / all * 100; };
+test('the tide covers 26, 41 and 57 percent of the Sea', () => {
+  const { game, t } = beach(), got = [0.5, 1.5, 2.5].map(level => wetShare(game, t.arena(), level));
+  return got.every((x, i) => Math.abs(x - [26, 41, 57][i]) <= 1) ? '' : `covers ${got.map(x => x.toFixed(1))}`;
+});
+test('the tide in the Sea rises slowly at the start of a stage', () => {
+  const near = (a, b) => Math.abs(a - b) < 0.02;
+  const { game } = beach(), T = () => game.peek().tide; game.step(120); if (T() !== 0.5) return `stage 1 is at ${T()}`;
+  game.skipToWave(2); if (T() !== 0.5) return `stage 2 began at ${T()}`;
+  game.step(60); if (!near(T(), 0.8)) return `after 1 s: ${T()}`;
+  game.step(180); if (T() !== 1.5) return `after 4 s: ${T()}`;
+  game.skipToWave(3); game.step(300); game.skipToWave(4); if (T() !== 2.5) return `the boss stage began at ${T()}`;
+  game.step(60); if (T() !== 2.5) return `the boss stage is at ${T()}`;
+  game.start('emberkit', 'sea'); return T() === 0.5 ? '' : `a new run began at ${T()}`;
+});
+test('every gate and all dry ground of the Sea can be reached without swimming, at every tide', () => {
+  const { game, t } = beach(), A = t.arena();
+  for (const level of [0.5, 1.5, 2.5]) {
+    const dry = (c, r) => { const x = (c + 0.5) * 32, y = (r + 0.5) * 32; return c >= 0 && r >= 0 && c < A.cols && r < A.rows && (A.grid[r][c] === 'G' || !t.solidAt(A, x, y) && !game.inSea(x, y, level)); };
+    const seen = new Set([A.start.join()]), todo = [A.start];
+    while (todo.length) { const [c, r] = todo.pop(); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const k = [c + a, r + b]; if (dry(...k) && !seen.has(k.join())) { seen.add(k.join()); todo.push(k); } } }
+    const cut = []; for (let r = 0; r < A.rows; r++) for (let c = 0; c < A.cols; c++) if (dry(c, r) && !seen.has(`${c},${r}`)) cut.push(`${c},${r}`);
+    if (cut.length) return `at tide ${level} you cannot walk to ${cut.slice(0, 6).join(' ')} (${cut.length} tiles)`;
+  }
+  return '';
+});
+// How far you and two monsters get in one second at a place in the Sea, heading right from tile c, r
+function pace(c, r) {
+  const { game, t } = beach(), p = game.peek().player, x = (c + 0.5) * 32, y = r * 32, list = t.enemies();
+  const far = id => { p.x = x + 330; p.y = y; list.length = 0; const e = t.spawnEnemy(id); e.x = x; e.y = y; e.lungeCd = 1e9; e.hp = 1e9; const from = e.x, v = e.speed; game.step(30); list.length = 0; return (e.x - from) / (v / 2); };
+  const kit = far('emberkit'), drop = far('drizzlet');
+  p.x = x; p.y = y; game.press('ArrowRight', true); game.step(60); game.press('ArrowRight', false);
+  return [(p.x - x) / 170, kit, drop];
+}
+test('wading in the Sea: you and most monsters go at 60%, water monsters at 150%, all at 100% on planks and sand', () => {
+  const near = (got, want) => got.every((v, i) => Math.abs(v - want[i]) < 0.04);
+  const water = pace(3, 31.6), planks = pace(2, 16), sand = pace(6, 24.2);
+  if (!near(water, [0.6, 0.6, 1.5])) return `in water: ${water}`;
+  return near(planks, [1, 1, 1]) && near(sand, [1, 1, 1]) ? '' : `planks ${planks}, sand ${sand}`;
+});
+test('water in the Sea does not shorten a leap: it goes as far as its warning shows', () => {
+  const leap = (c, r) => { const { game, t } = beach(), p = game.peek().player, x = (c + 0.5) * 32, y = r * 32; t.enemies().length = 0; p.x = x + 100; p.y = y;
+    const e = t.spawnEnemy('emberkit'); e.x = x; e.y = y; e.hp = 1e9; e.lungeCd = 0; let from = null, far = 0;
+    for (let i = 0; i < 240; i++) { game.step(1); if (e.mode === 'lunge') from ??= e.x; if (from !== null && e.mode === 'rest') { far = e.x - from; break; } } return far; };
+  const wet = leap(3, 31.6), dry = leap(6, 24.2); return dry > 40 && Math.abs(wet - dry) < 6 ? '' : `${wet}px in water, ${dry}px on sand`;
+});
+test('no hidden pools in the Sea arena or its corridor', () => {
+  const { game, t } = beach(), p = game.peek().player;
+  const slow = () => { const A = t.arena(); let tried = 0, bad = 0;
+    for (let y = 60; y < A.h - 60 && tried < 40; y += 6) for (let x = 60; x < A.w - 60 && tried < 40; x += 6) {
+      if (!game.inPool(x, y) || game.inSea(x, y + 20) || [-24, 0, 24].some(d => t.solidAt(A, x + d, y) || t.solidAt(A, x, y + d) || t.solidAt(A, x + d, y + d) || t.solidAt(A, x + d, y - d))) continue;
+      p.x = x; p.y = y; t.enemies().length = 0; game.press('ArrowRight', true); game.step(1); game.press('ArrowRight', false); tried++; if (Math.abs(p.x - x - 170 / 60) > 0.01) bad++;
+    } return tried < 40 ? `only ${tried} spots to try` : bad ? `slow at ${bad} of 40 dry spots` : ''; };
+  const beachBad = slow(); if (beachBad) return `beach: ${beachBad}`;
+  t.enterRoom(); const roomBad = slow(); return roomBad && `corridor: ${roomBad}`;
+});
+test('the title screen explains both arenas and warns about the sharks', () => {
+  const help = html.slice(html.indexOf('<div id="title"'), html.indexOf('id="record"')), missing = ['In the Volcano and the Sea: 3 stages', 'water rises', 'sharks', 'planks'].filter(w => !help.includes(w));
+  return missing.length ? `the help does not say: ${missing.join(', ')}` : '';
 });
 
 for (const [ok, name, msg] of results) console.log(ok ? 'PASS' : 'FAIL', name, msg ? '- ' + msg : '');

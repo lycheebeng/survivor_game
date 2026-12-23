@@ -8,7 +8,7 @@ const { spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
 const STATE = path.join(__dirname, '.stop-checks-state.json');
 const MAX_RUNS_IN_A_ROW = 3;
-const BUDGET_MS = 50000; // stay under a minute in total
+const BUDGET_MS = 120000; // two minutes in total; keep it under the "timeout" in .claude/settings.json
 
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch {}

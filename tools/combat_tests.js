@@ -1,4 +1,5 @@
 // Combat tests that need a running game: node tools/combat_tests.js  (exit code 1 if any fail)
+// Only some of them: node tools/combat_tests.js shark
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
@@ -45,7 +46,7 @@ function duel(dx, dy, id, more = [], map = 'cloud') {
 const away = (p, e) => Math.hypot(e.x - p.x, e.y - p.y);
 const until = (game, ok, max = 600) => { let n = 0; while (!ok() && n < max) { game.step(1); n++; } return n; }; // steps until ok(); returns how many
 const results = [];
-function test(name, fn) { let msg; try { msg = fn(); } catch (e) { msg = 'crashed: ' + e.message; } results.push(!msg); console.log(msg ? 'FAIL' : 'PASS', name, msg ? '- ' + msg : ''); }
+function test(name, fn) { if (process.argv[2] && !name.includes(process.argv[2])) return; let msg; try { msg = fn(); } catch (e) { msg = 'crashed: ' + e.message; } results.push(!msg); console.log(msg ? 'FAIL' : 'PASS', name, msg ? '- ' + msg : ''); }
 
 test('basic shots leave the trainer, towards the enemy, and he turns to face it', () => {
   const { game, t, p, e } = scene(-150, 0); e.speed = 0; e.lungeCd = 1e9;
@@ -796,5 +797,184 @@ test('you are drawn in front of it when you stand in front of its feet', () => {
     const got = t.ev('__order').slice(0, 2).join(' '); if (got !== (front ? 'boss you' : 'you boss')) return `${dy}px below its middle: ${got}`;
   }
   return '';
+});
+// ---- The sharks of the Sea ----
+// A quiet Sea: open deep water everywhere except planks, rocks and walls, one shark 200px from `prey` ('you' or a species id). With a monster as prey you stand on planks.
+function beach(stage = 1, prey = 'you', real = false) {
+  const { game, t } = load(); game.seed(1); game.start('emberkit', 'sea'); if (stage > 1) game.skipToWave(stage);
+  const s = game.peek(), p = s.player; t.noSpawns(); t.enemies().length = 0; s.team.length = 0; p.level = 999; p.hp = p.maxHp = 1e4;
+  t.ev(`tide = TIDE[wave]; seaHeight(arena, 0, 0); ${real ? '' : 'arena.heights.f.fill(0);'}`);
+  const A = t.arena(), tiles = A.grid.flatMap((row, r) => [...row].map((ch, c) => ({ ch, x: (c + 0.5) * 32, y: (r + 0.5) * 32 })));
+  const hard = tiles.filter(q => '#GXSRP='.includes(q.ch)), room = q => Math.min(...hard.map(h => Math.hypot(h.x - q.x, h.y - q.y)));
+  const open = tiles.filter(q => !'#GXSRP='.includes(q.ch)).sort((a, b) => room(b) - room(a))[0], plank = tiles.find(q => q.ch === '=' && Math.hypot(q.x - open.x, q.y - open.y) > 700);
+  const out = { game, t, p, open, plank, sharks: () => t.ev('sharks') };
+  out.monster = (id, dx = 0, dy = 0, boss = false) => { const e = t.spawnEnemy(id, boss); e.x = open.x + dx; e.y = open.y + dy; e.hp = e.maxHp = 1000; e.speed = 0; e.lungeCd = 1e9; e.born = -100; return e; };
+  if (real) return out;
+  const you = prey === 'you', at = you ? open : plank; p.x = at.x; p.y = at.y;
+  out.e = you ? p : out.monster(prey);
+  out.one = (dx = 200, dy = 0) => { const list = out.sharks(); list.length = 1; const k = list[0]; Object.assign(k, { x: open.x + dx, y: open.y + 20 + dy, a: Math.PI, state: 'patrol', prey: null, t: 0, rest: 0 }); return k; };
+  out.shark = out.one();
+  return out;
+}
+const warned = (b, left = 1) => { const n = until(b.game, () => b.shark.state === 'warn'); if (n >= 600) throw new Error('the shark never warned'); b.game.step(Math.round((1 - left) * 60)); }; // run until `left` seconds before the bite
+
+test('a shark warns for a full second, then bites once', () => {
+  const b = beach(), hp = b.p.hp; warned(b); const n = until(b.game, () => b.p.hp < hp);
+  if (Math.abs(n - 60) > 1) return `bitten ${n} frames after the warning`;
+  if (b.p.hp !== hp - 20) return `lost ${hp - b.p.hp} HP`;
+  const m = until(b.game, () => b.p.hp < hp - 20); return b.p.hp === hp - 40 && m >= 210 ? '' : `the next bite came after ${m} frames, ${hp - b.p.hp} HP lost`;
+});
+test('the ring of a shark follows you, then stops for the last 0.3 seconds', () => {
+  const b = beach(), k = b.shark; warned(b); b.game.press('ArrowRight', true); b.game.step(38);
+  if (Math.hypot(k.at.x - b.p.x, k.at.y - b.p.y - 20) > 3) return 'it did not keep up';
+  b.game.step(6); const x = k.at.x; b.game.step(14); const bad = k.at.x !== x ? 'it moved after it locked' : k.state !== 'warn' ? 'it bit too early' : b.p.x - x < 20 ? 'you did not move' : ''; b.game.press('ArrowRight', false); return bad;
+});
+test('a shark bite costs a monster 10, a mini-boss 10 and a boss nothing', () => {
+  for (const mini of [false, true]) { const b = beach(3, 'emberkit'); b.e.mini = mini; warned(b); b.game.step(62); if (b.e.hp !== 990) return `${mini ? 'mini-boss' : 'monster'}: lost ${1000 - b.e.hp}`; }
+  const b = beach(3, 'emberkit'), big = b.monster('blazefang', 10, 0, true); warned(b); b.game.step(62); if (b.e.hp !== 990 || big.hp !== 1000) return `beside a monster, the boss lost ${1000 - big.hp}`;
+  const c = beach(3, 'blazefang'); c.e.boss = true; for (let i = 0; i < 600; i++) { c.game.step(1); if (c.shark.prey) return 'a shark hunts the boss'; } return '';
+});
+test('a shark never bites you on dry sand or planks, and never leaves the water', () => {
+  for (const stage of [1, 2, 3]) {
+    const b = beach(stage, 'you', true), A = b.t.arena(), dry = []; let n = 0;
+    const onLand = b.t.ev('(() => sharks.find(k => seaHeight(arena, k.x, k.y) >= tide || "S#GR".includes(tileAt(arena, k.x, k.y))))'), calm = b.t.ev('(() => { waveTime = 0; enemies.length = 0; })'); // no mini-boss, no gate
+    while (dry.length < 40 && n++ < 1e5) { const x = 60 + (n * 7919) % (A.w - 120), y = 60 + (n * 104729 + n * n) % (A.h - 120); if (!b.game.inSea(x, y + 20) && [[-14, -14], [14, -14], [-14, 14], [14, 14]].every(([a, c]) => !b.t.solidAt(A, x + a, y + c))) dry.push([x, y]); }
+    const hp = b.p.hp; if (dry.length < 40) return `only ${dry.length} dry spots`;
+    for (const [x, y] of dry) for (let i = 0; i < 1200; i++) {
+      b.p.x = x; b.p.y = y; if (i % 300 === 0) { calm(); b.sharks().forEach(k => { k.rest = 0; }); } b.game.step(1);
+      if (b.p.hp < hp) return `bitten at tide ${stage}, on ${Math.round(x)},${Math.round(y)}`;
+      const out = onLand(); if (out) return `a shark on land at ${Math.round(out.x)},${Math.round(out.y)} (${out.state})`;
+    }
+  }
+  return '';
+});
+test('a shark cannot reach or bite you across a strip of sand', () => {
+  const strip = b => b.t.ev(`{ const F = arena.heights, from = Math.floor(${b.open.x + 28} / SEA_DOT); for (let j = 0; j < F.h; j++) for (let i = from; i < from + 9; i++) F.f[j * F.w + i] = 3; }`); // 27px wide, over the whole map
+  const b = beach(); strip(b); b.one(200); for (let i = 0; i < 900; i++) { b.game.step(1); if (b.shark.state === 'warn' || b.p.hp < 1e4) return 'it warned from behind the sand'; }
+  const c = beach(); warned(c); strip(c); c.shark.x = c.open.x + 70; for (let i = 0; i < 61; i++) { c.game.step(1); if (c.t.ev(`seaHeight(arena, ${c.shark.x}, ${c.shark.y})`) >= 0.5) return 'it slid over the sand'; } return '';
+});
+test('dry ground inside the ring of a shark is safe', () => {
+  for (const prey of ['you', 'emberkit']) { const b = beach(3, prey), hp = b.e.hp; warned(b, 0.2); b.t.ev('arena.heights.f.fill(3)'); b.game.step(30); if (b.e.hp !== hp) return `${prey} lost ${hp - b.e.hp}`; } return '';
+});
+test('leaving the water before the ring locks calls the shark off', () => {
+  const b = beach(), hp = b.p.hp; warned(b, 0.5); b.p.x = b.plank.x; b.p.y = b.plank.y; b.game.step(1);
+  if (b.shark.state !== 'patrol' || b.shark.prey) return `it is still in ${b.shark.state}`;
+  b.game.step(120); return b.p.hp === hp ? '' : 'bitten on the planks';
+});
+test('after the ring locks, a dash or a step out of it saves you', () => {
+  const hp = 1e4, d = beach(); warned(d, 0.2); d.p.dashCd = 0; d.game.press('q', true); d.game.step(30); if (d.p.hp !== hp) return 'bitten through a dash';
+  for (const [off, bite] of [[43, 0], [41, 20]]) { const b = beach(); warned(b, 0.2); b.p.x = b.shark.at.x + off; b.p.y = b.shark.at.y - 20; b.game.step(30); if (hp - b.p.hp !== bite) return `${off}px from the middle: lost ${hp - b.p.hp}`; }
+  return '';
+});
+test('one shark per target, and the nearest free one takes you before any monster', () => {
+  const b = beach(3); b.t.ev('while (sharks.length < 7) sharks.push(newShark())'); const all = [[60, 40], [-60, 40], [0, -70]].map(([x, y]) => b.monster('emberkit', x, y)); let hunts = 0;
+  for (let i = 0; i < 1800; i++) { b.game.step(1); all.forEach(e => { e.hp = 1000; }); const prey = b.sharks().filter(k => k.state !== 'patrol' && k.prey).map(k => k.prey); hunts = Math.max(hunts, prey.length); if (new Set(prey).size !== prey.length) return 'two sharks on one target'; }
+  if (hunts < 3) return `never more than ${hunts} hunts at once`;
+  const c = beach(3); c.one(-500); c.sharks().push({ ...c.sharks()[0], x: c.open.x + 300, goal: { ...c.sharks()[0].goal } }); c.monster('emberkit', 260, 0); c.game.step(1);
+  const [far, near] = c.sharks(); return near.prey === c.p && far.prey !== c.p ? '' : 'the nearest shark did not take you';
+});
+test('sharks leave a new monster alone for 3 seconds', () => {
+  const b = beach(3, 'emberkit'), e = b.e; e.born = b.game.peek().time; b.game.step(175); if (b.shark.prey) return 'hunted too soon';
+  until(b.game, () => b.shark.prey === e, 60); if (b.shark.prey !== e) return 'never hunted';
+  const c = beach(3, 'emberkit'), fresh = c.monster('emberkit', -10, 0); warned(c); fresh.born = c.game.peek().time; c.game.step(62); return fresh.hp === 1000 && c.e.hp === 990 ? '' : `the new one lost ${1000 - fresh.hp}`;
+});
+test('a monster killed by a shark pays you, and only once if your shot lands in the same frame', () => {
+  const pay = shot => { const b = beach(2, 'emberkit'); warned(b); b.game.step(57); b.e.hp = 5; const xp = b.p.xp;
+    if (shot) b.t.ev('for (const e of enemies) for (let i = 0; i < 1; i++) window.__shoot = () => shots.push({ x: e.x, y: e.y, vx: 1, vy: 0, r: 10, life: 1, style: {}, dmg: 500, type: "fire", pierce: 0, hit: new Set() })');
+    let ghosts = 0; for (let i = 0; i < 6 && b.t.enemies().length; i++) { if (shot && b.shark.t > 1 - 1.5 / 60) b.t.ev('window.__shoot()'); b.game.step(1); ghosts = b.t.ev('effects').filter(f => f.ghost).length; }
+    return b.t.enemies().length || ghosts !== 1 ? `alive: ${b.t.enemies().length}, death looks: ${ghosts}` : (b.p.xp - xp) / b.t.ev('STAGE_PAY[2]'); };
+  const alone = pay(false), both = pay(true); return alone === 1 && both === 1 ? '' : `paid ${alone}, with a shot ${both}`;
+});
+test('your skills do not touch sharks', () => {
+  const path = id => { const b = beach(3, 'emberkit'); b.p.x = b.open.x; b.p.y = b.open.y; b.t.enemies().length = 0; const k = b.shark, w = b.t.arena().w;
+    Object.assign(k, { x: b.open.x + 40, rest: 99, goal: { x: b.open.x < w / 2 ? w - 60 : 60, y: b.open.y } }); if (id) b.t.SKILLS[id].cast(0);
+    const steps = []; for (let i = 0; i < 300; i++) { b.game.step(1); steps.push(`${k.x.toFixed(3)},${k.y.toFixed(3)}`); } return b.sharks().length + ' ' + steps.join(' '); };
+  const calm = path(); if (calm !== path()) return 'the path is not repeatable'; for (const id of Object.keys(load().t.SKILLS)) if (path(id) !== calm) return `${id} changed it`; return '';
+});
+test('3, 5, 7 sharks; at the boss they flee and are gone in 2 seconds', () => {
+  const b = beach(1, 'you', true), n = () => b.sharks().length; if (n() !== 3) return `stage 1: ${n()}`; b.game.skipToWave(2); if (n() !== 5) return `stage 2: ${n()}`; b.game.skipToWave(3); if (n() !== 7) return `stage 3: ${n()}`;
+  b.t.enemies().length = 0; b.t.ev('leaveStage()'); if (n()) return 'sharks in the corridor'; b.t.ev('setOverlay(null); pickerQueue = []; startWave(4)');
+  if (n() !== 7 || b.sharks().some(k => k.state !== 'flee')) return `at the boss: ${n()} sharks`;
+  const boss = b.game.peek().boss, hp = b.p.hp; for (let i = 0; i < 121; i++) { b.game.step(1); if (n() && boss.mode !== 'chase') return 'the boss attacks while they are still there'; if (b.sharks().some(k => k.state !== 'flee')) return 'one stopped fleeing'; }
+  return n() ? `${n()} left after 2 s` : b.p.hp < hp ? 'you were hurt' : '';
+});
+test('a card stops the clock of a shark warning', () => {
+  const b = beach(), hp = b.p.hp; warned(b, 0.5); b.t.ev('openPicker("Stop", [{ name: "Go on", text: "", apply() {} }])'); b.game.step(300); if (b.p.hp !== hp) return 'bitten behind the card';
+  b.game.press('1', true); const n = until(b.game, () => b.p.hp < hp); return Math.abs(n - 30) <= 1 ? '' : `bitten ${n} frames after the card`;
+});
+test('no shark follows you through the gate, or into a new run', () => {
+  const b = beach(2), hp = b.p.hp; warned(b, 0.2); b.t.ev('openExit(); leaveStage()'); if (b.sharks().length) return 'sharks in the corridor'; b.game.press('1', true); b.game.step(300); if (b.p.hp < hp) return 'bitten in the corridor';
+  const c = beach(3); warned(c, 0.2); c.p.hp = 1; c.game.step(30); if (c.game.peek().state === 'PLAYING') return 'you did not die';
+  c.game.start('emberkit', 'sea'); if (c.game.peek().tide !== 0.5 || c.sharks().length !== 3 || c.sharks().some(k => k.state !== 'patrol' || k.prey)) return 'the new run did not start clean';
+  c.game.start('emberkit', 'volcano'); return c.sharks().length ? 'sharks on the Volcano' : '';
+});
+test('when the tide comes in under you, you still get a full warning', () => {
+  const b = beach(1, 'you', true), A = b.t.arena(), spots = []; for (let r = 2; r < A.rows - 2; r++) for (let c = 2; c < A.cols - 2; c++) if (A.grid[r][c] === '1') spots.push([(c + 0.5) * 32, (r + 0.5) * 32 - 20]);
+  let bites = 0; for (const [x, y] of spots.filter((q, i) => i % Math.ceil(spots.length / 8) === 0)) {
+    b.game.skipToWave(1); b.t.ev('tide = 0.5'); b.game.skipToWave(2); b.t.noSpawns(); b.p.hp = 1e4; b.p.hurtCd = 0; let wet = -1;
+    for (let i = 0; i < 1500 && b.p.hp === 1e4; i++) { b.p.x = x; b.p.y = y; b.game.step(1); if (wet < 0 && b.game.inSea(x, y + 20)) wet = i; if (b.p.hp < 1e4) { bites++; if (wet < 0 || i - wet < 59) return `bitten ${i - wet} frames after the water came`; } }
+  }
+  return bites ? '' : 'never bitten, so nothing was tested';
+});
+test('a water shot hurts half as much on the beach, where every monster spits', () => {
+  const hurts = map => {
+    const { game, t } = load(); game.seed(1); game.start('emberkit', map); t.noSpawns(); t.enemies().length = 0;
+    const p = game.peek().player, e = t.spawnEnemy('drizzlet'); e.dmg = 20; e.attack = 'spit'; e.x = p.x + 100; e.y = p.y; e.lungeAng = Math.PI; t.ev('release(enemies[0])');
+    return game.peek().foeShots.map(b => b.dmg);
+  };
+  const got = `${hurts('volcano')} in the Volcano, ${hurts('sea')} at the Sea`; return got === '10 in the Volcano, 5 at the Sea' ? '' : got;
+});
+
+// ---- The look of the Sea ----
+// The strict screen, but one that can also paint the water dot by dot, with stand-in pictures for you and the monsters. It refuses missing and empty pictures, like a real browser.
+const screenSize = (t, w, h) => t.ev(`canvas.width = ${w}; canvas.height = ${h}; zoom = zoomFor(${w}, ${h});`);
+function seaScreen(t, w = 1280, h = 720) {
+  strictScreen(t); screenSize(t, w, h);
+  t.ev(`{ const whole = n => Number.isInteger(n) && n > 0; ctx.createLinearGradient = () => ({ addColorStop() {} }); ctx.measureText = () => ({ width: 50 });
+    ctx.createImageData = (w, h) => { if (!whole(w) || !whole(h)) throw new Error('an image of ' + w + ' x ' + h); return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }; };
+    ctx.drawImage = pic => { if (!pic) throw new Error('drew a picture that is missing'); if ('width' in pic && !(pic.width > 0 && pic.height > 0)) throw new Error('drew an empty picture'); };
+    SPRITES.trainer_walk = { width: 384, height: 192 }; for (const id in SPECIES) SPRITES[id] = { width: 32, height: 32, id }; }`);
+}
+test('the beach can be drawn', () => {
+  for (const stage of [1, 2, 3, 4]) {
+    const b = beach(Math.min(stage, 3), 'you', true), { t, p } = b, A = t.arena(); seaScreen(t); if (stage === 4) b.game.skipToWave(4);
+    const m = b.monster('emberkit', 60, 0), mini = b.monster('drizzlet', -60, 0); mini.mini = true; m.hp = 5;
+    while (b.sharks().length < 5) b.sharks().push({ ...b.sharks()[0] });
+    const states = ['patrol', 'hunt', 'warn', 'bite', 'flee'], at = { x: b.open.x, y: b.open.y + 20 };
+    const places = [b.open, b.plank, { x: 800, y: 440 }, { x: 40, y: 40 }, { x: A.w - 40, y: 40 }, { x: 40, y: A.h - 40 }, { x: A.w - 40, y: A.h - 40 }];
+    for (const [w, h] of [[320, 400], [1280, 720], [3840, 1080]]) { screenSize(t, w, h); for (const q of places) for (const when of [0, 0.2, 0.8]) {
+      b.sharks().slice(0, 5).forEach((k, i) => Object.assign(k, { x: q.x + i * 40, y: q.y, state: states[i], t: when, at: { ...at, x: q.x + i * 20 }, prey: p })); p.x = q.x; p.y = q.y; p.dashLeft = when === 0.2 ? 0.1 : 0;
+      try { t.ev('draw()'); } catch (e) { return `stage ${stage}, ${w} x ${h}, you at ${Math.round(q.x)},${Math.round(q.y)}: ${e.message}`; }
+    } }
+  }
+  return '';
+});
+test('the shark ring is drawn at its true size', () => {
+  const b = beach(), k = b.shark; seaScreen(b.t); b.t.ev(`globalThis.__rings = []; { const old = ctx.arc; ctx.arc = (x, y, r, a, e) => { old(x, y, r, a, e); __rings.push([x, y, r]); }; }`);
+  const ring = () => { b.t.ev('__rings.length = 0; draw()'); return Math.max(0, ...b.t.ev('__rings').filter(([x, y]) => k.at && Math.hypot(x - k.at.x, y - k.at.y) < 0.01).map(q => q[2])); };
+  warned(b); for (const left of ['at the start', 'later', 'at the end']) { if (ring() !== 42) return `${left} its radius is ${ring()}`; b.game.step(28); }
+  return '';
+});
+test('the Sea has no lava light or embers', () => {
+  const b = beach(1, 'you', true), { t } = b, A = t.arena(); seaScreen(t);
+  for (let i = 0; i < 20; i++) { const x = 40 + i * 78, y = 40 + (i * 379) % (A.h - 80), k = t.ev('lavaLean')(A, x, y).k; if (k) return `lava light at ${x},${y}`; }
+  t.ev('globalThis.__sparks = 0; cam = view(); ctx.fillRect = () => { __sparks++; }; drawEmbers(viewW(), viewH())'); return t.ev('__sparks') ? 'sparks fly' : '';
+});
+test('drawing the Sea does not touch the seed', () => {
+  const next = draws => { const b = beach(3, 'you', true); seaScreen(b.t); b.game.step(200); for (let i = 0; i < draws; i++) b.t.ev('draw()'); return b.t.ev('random()'); };
+  return next(0) === next(60) ? '' : 'the next random number changed';
+});
+test('the water hides your legs and those of a monster, but planks do not', () => {
+  const b = beach(1, 'you'), { t, p } = b; seaScreen(t); const m = b.monster('emberkit', 80, 0);
+  t.ev('globalThis.__cut = {}; ctx.drawImage = (pic, ...n) => { const who = pic === SPRITES.trainer_walk ? "you" : pic === SPRITES.emberkit ? "monster" : ""; if (who) __cut[who] = n.length === 8 ? n[3] / (who === "you" ? 48 : 32) : 1; }');
+  const seen = () => { t.ev('draw()'); return t.ev('({ ...__cut })'); }, wet = seen(); if (!(wet.you < 0.9 && wet.monster < 0.9)) return `in the water: you ${wet.you}, monster ${wet.monster}`;
+  p.x = b.plank.x; p.y = b.plank.y; m.x = p.x + 5; m.y = p.y; const dry = seen(); return dry.you === 1 && dry.monster === 1 ? '' : `on planks: you ${dry.you}, monster ${dry.monster}`;
+});
+test('you can see through the ship while you are behind it', () => {
+  const b = beach(1, 'you', true), { t, p } = b, A = t.arena(); seaScreen(t);
+  t.ev('globalThis.__ship = null; { const pic = seaArt(arena).ship; ctx.drawImage = q => { if (q === pic.c) __ship = ctx.globalAlpha; }; }');
+  const at = (x, y) => { p.x = x; p.y = y; t.ev('__ship = null; draw()'); return t.ev('__ship'); }, x = 25 * 32, y = 17 * 32;
+  const front = at(x, y + 90), far = at(x + 420, y), behind = at(x - 100, y - 130);
+  return front === 1 && far === 1 && behind > 0.2 && behind < 0.7 ? '' : `in front ${front}, beside ${far}, behind ${behind}`;
 });
 process.exit(results.every(Boolean) ? 0 : 1);
