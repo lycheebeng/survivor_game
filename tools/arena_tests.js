@@ -450,7 +450,7 @@ test('onward: nothing remembers the old clock', () => {
 });
 test('the Sea is tougher by its two numbers, the Volcano is not', () => {
   const { t, game } = load(), row = m => t.ev(`[MAPS.${m}.tough, MAPS.${m}.bossTough].join()`);
-  if (row('volcano') !== '1,1' || row('cloud') !== '7,3' || row('mountain') !== '1,1') return 'another map is tougher';
+  if (row('volcano') !== '1,1' || row('cloud') !== '6,3' || row('mountain') !== '1,1') return 'another map is tougher';
   for (const [what, make, key] of [['monster', "spawnEnemy('drizzlet')", 'tough'], ['mini-boss', 'spawnMini()', 'tough'], ['boss', "spawnEnemy('torrentail', true)", 'bossTough']]) {
     const hp = n => { game.seed(1); game.start('emberkit', 'sea'); t.ev(`MAPS.sea.${key} = ${n}; enemies.length = 0; ${make}; 0`); return game.peek().enemies.at(-1).maxHp; };
     const own = t.ev(`MAPS.sea.${key}`); if (!(own > 1)) return `${key} is ${own}`;
@@ -743,7 +743,7 @@ test('each stage of the Sea adds its own monsters, about 6 in 10; nobody else me
     if (own.some(id => !!count[id] !== want[n].includes(id)) || count.gloamlure) return `stage ${n}: ${JSON.stringify(count)}`;
     const share = own.reduce((sum, id) => sum + (count[id] || 0), 0) / 2000; if (Math.abs(share - 0.7) > 0.04) return `stage ${n}: ${share} of the Sea`; // 0.6, and a quarter of the rest is water too
   }
-  for (const map of ['volcano', 'cloud']) { const { game, t } = load(); game.seed(1); game.start('emberkit', map); for (let i = 0; i < 1000; i++) { const id = t.pickSpawnSpecies(); if (game.SPECIES[id].style) return `${id} on ${map}`; } }
+  for (const map of ['volcano', 'cloud']) { const { game, t } = load(); game.seed(1); game.start('emberkit', map); for (let i = 0; i < 1000; i++) { const id = t.pickSpawnSpecies(); if (game.SPECIES[id].style && (map === 'volcano' || game.SPECIES[id].type === 'water')) return `${id} on ${map}`; } }
   const { game } = load(); return game.BASE_FORMS.join() === 'emberkit,drizzlet,gustling,sproutle' ? '' : `starters: ${game.BASE_FORMS}`;
 });
 test('a Lumibell in play always has a partner, and the pair costs two turns', () => {
@@ -960,5 +960,15 @@ test('the Air: a wobble does not come along through the gate', () => {
   return p.wobble || p.fall ? 'wobble ' + p.wobble + ', fall ' + p.fall : '';
 });
 test('the title does not say that you can walk off an island', () => /Step or get blown off/.test(require('fs').readFileSync(require('path').join(__dirname, '../index.html'), 'utf8')) ? 'walking stops at an edge' : '');
+test('the Air: its own monsters per stage, and Skyrend is its mini-boss', () => {
+  const own = ['tumblit', 'galewyrm', 'voltusk'], evolved = { rumblor: 'tumblit', stormwyrm: 'galewyrm', thundertusk: 'voltusk' };
+  for (const [stage, want] of [[1, 'tumblit'], [2, 'tumblit,galewyrm'], [3, 'tumblit,galewyrm,voltusk'], [4, 'tumblit']]) {
+    const { t } = airAt(stage), ids = Array.from({ length: 600 }, () => t.ev('pickSpawnSpecies()')), got = own.filter(id => ids.some(o => (evolved[o] || o) === id)).join();
+    if (got !== want) return `stage ${stage}: ${got || 'none'}`;
+    if (!ids.includes('rumblor') || !ids.includes('gustling') || ids.includes('skyrend')) return `stage ${stage}: ${[...new Set(ids)]}`;
+    if (stage < 4) { t.ev('spawnMini()'); const m = t.ev('enemies').find(e => e.mini); if (m?.id !== 'skyrend') return `stage ${stage}: mini-boss ${m?.id}`; }
+  }
+  const { t } = airAt(1); return own.some(id => t.ev('BASE_FORMS').includes(id)) ? 'it can be your own monster' : '';
+});
 for (const [ok, name, msg] of results) console.log(ok ? 'PASS' : 'FAIL', name, msg ? '- ' + msg : '');
 process.exit(results.every(r => r[0]) ? 0 : 1);

@@ -102,10 +102,10 @@ Gustling and Galeraptor stay. As in the other maps, 6 in 10 monsters are of the 
 | Monster (evolved) | What it does | Your answer | Evolved adds |
 |---|---|---|---|
 | **Tumblit** (Rumblor), a small furry roller. 26 HP | from up to 240 px: curls up 0.7 s with its whole path shown, 30 px wide, then rolls 380 px at 330 px/s and bounces off one pillar. Hit 1. Dizzy for 1.2 s after | step off the path, or stand so that the path ends over the edge: it rolls off | bounces twice |
-| **Galewyrm** (Stormwyrm), a calm sky dragon. 30 HP. Flies | keeps about 220 px away. Shows two curved paths for 0.8 s, 34 px wide; two whirlwinds follow them in 1.7 s, one from each side, cross where you stood and run on a little. Hit 0.8 each | step forward or back, out of the crossing | a second pair, aimed again, 0.6 s after the first |
+| **Galewyrm** (Stormwyrm), a calm sky dragon. 30 HP. Flies | keeps about 220 px away. Shows two curved paths for 0.8 s, 34 px wide; two whirlwinds follow them in 1.7 s, one from each side, cross where you stood and run on a little. Hit 0.6, once per pair | step forward or back, out of the crossing | a second pair, aimed again, 0.6 s after the first |
 | **Voltusk** (Thundertusk), a thunder warrior. 42 HP | keeps about 180 px away. Throws two spears that land 95 px to each side of you, each in a circle of 20 px shown for 0.7 s (hit 0.7). Then the line between them, 26 px wide, glows for 0.8 s and lightning jumps along it (hit 1.1) | leave the line between the spears | a third spear lands 120 px behind you, seen from the Voltusk, and lightning jumps along all three sides. One side still runs through you, and stepping back is now inside the triangle: step towards the Voltusk |
 
-- One throw or pair hits you at most twice. Normal coins and XP.
+- One throw hits you at most twice, one pair of whirlwinds once, and at most 2 pairs are under way at a time, from all Galewyrms together (changed after the test games: with 2 hits and no limit, whirlwinds alone did 57% of all damage in the Air). Normal coins and XP.
 - Spears that would land over open sky are not thrown there: that spear lands on the nearest ground, and the line is drawn where it really is **(my call)**.
 - **One new thing at a time (my call):** stage 1 has Gustling and Tumblit, stage 2 adds Galewyrm, stage 3 adds Voltusk. The boss stage goes back to Gustling and Tumblit so the boss stays readable.
 - **Evolved monsters:** 30% in stage 1, 40% in stage 2, 50% in stage 3, 40% at the boss **(my call on the numbers; the Sea ends at 30%)**.

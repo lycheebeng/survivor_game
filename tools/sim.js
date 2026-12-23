@@ -2,6 +2,8 @@
 // with the real controls (arrow keys, Q dash, W/E/R skills, number keys in popups). Not invincible.
 // It steps out of the way of shots, leaps, swoops, slams and fires it can see, and dashes through rings.
 // Of the sea monsters it knows the slide's lane, bubbles that follow it, and the light that turns.
+// Of the Air's monsters it knows the path a Tumblit rolls along, the two whirlwinds, the spears and the lightning between them,
+// and where Skyrend's ball comes down and its four storms run.
 // It walks out of the three skills of the Volcano boss, Cindermane, once their warning has locked.
 // Against the Sea boss, Tidemaw, it leaves the geyser circles, the jet's line and the wet line after it, and walks out
 // of the closing wave through the gap; when the wave is upon it and the gap is too far, it dashes through.
@@ -154,6 +156,15 @@ function playRun(env, starter, seed) {
     const PAD = player.r + 6, across = (o, x, y) => Math.abs((y - o.y) * Math.cos(o.ang) - (x - o.x) * Math.sin(o.ang)), along = (o, x, y) => (x - o.x) * Math.cos(o.ang) + (y - o.y) * Math.sin(o.ang);
     const line = (o, from) => dangers.push((x, y, t) => { const a = along(o, x, y); return t < from || a < -PAD || a > o.len + PAD ? 0 : deep(o.wide / 2 + PAD - across(o, x, y), o.wide / 2); }); // Tide Cutter: the jet, or the wet line
     let out = null; // the way through the gap of Tidemaw's ring, while the bot is in it
+    const round = (o, r, from) => dangers.push((x, y, t) => t < Math.min(from, 0.5) - 0.1 ? 0 : deep(r + PAD - Math.hypot(x - o.x, y - o.y), r)); // a circle that is hit in `from` seconds
+    const path = (at, r, when) => { // something r wide runs along these points; when(i) = seconds until it is at point i. Behind it is safe
+      const step = Math.max(1, Math.round(at.length / 26)), todo = [];
+      for (let i = 0; i < at.length; i += step) { const w = when(i); if (w > -0.1 && Math.hypot(at[i][0] - player.x, at[i][1] - player.y) < soon + r + PAD) todo.push([at[i][0], at[i][1], w]); }
+      if (todo.length) dangers.push((x, y, t) => { let worst = 0; for (const [px, py, w] of todo) if (t >= Math.min(w, 0.5) - 0.1 && t < w + 0.2) worst = Math.max(worst, deep(r + PAD - Math.hypot(x - px, y - py), r)); return worst; });
+    };
+    const arms = (o, from) => { const L = game.ATTACKS.storm; for (let k = 0; k < 4; k++) { // from = seconds until the four storms start (below 0: they are on their way)
+      const a = o.turn + k * Math.PI / 2; path(Array.from({ length: 16 }, (_, i) => [o.x + Math.cos(a) * i * 16, o.y + Math.sin(a) * i * 16]), L.wide / 2, i => from + i * 16 / L.arms * L.run);
+    } };
     const tide = (c, r, rest) => { // r = how far the wave is from the middle now, rest = seconds until it is there
       const px = player.x - c.x, py = player.y - c.y, d = Math.hypot(px, py), off = (x, y) => { const a = Math.atan2(y - c.y, x - c.x) - c.gap; return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))); };
       const speed = r / rest, inGap = (x, y, far) => off(x, y) < c.half - Math.asin(Math.min(1, PAD / Math.max(far, 1))), ready = c.closing;
@@ -198,6 +209,14 @@ function playRun(env, starter, seed) {
       if (h.kind === 'line') { line(h, Math.min(h.life, 0.5) - 0.1); continue; }
       if (h.kind === 'geyser') { dangers.push((x, y, t) => t < Math.min(h.life, 0.5) - 0.1 ? 0 : deep(h.r + PAD - Math.hypot(x - h.x, y - h.y), h.r)); continue; }
       if (h.kind === 'tide') { const dash = tide({ ...h, closing: true }, h.r, Math.max(0.01, h.life)); if (dash) return dash; continue; }
+      if (h.cast) { // the Air's own: whirl, bolt, ball, arms
+        if (h.hit || h.cast.left <= 0) continue;
+        if (h.kind === 'whirl') path(h.path, h.r, i => i / (h.path.length - 1) * h.max - (h.max - h.life));
+        else if (h.kind === 'bolt') for (const side of game.boltSides(h.spots)) line(side, Math.min(h.life - game.ATTACKS.spears.flash, 0.5) - 0.1);
+        else if (h.kind === 'ball') { round(h, h.r, h.life); arms(h, h.life); }
+        else arms(h, h.life - h.max);
+        continue;
+      }
       const rx = h.x - player.x, ry = h.y - player.y, gap = Math.hypot(rx, ry) - h.r;
       if (h.kind === 'fire') { if (gap < 60) dangers.push((x, y) => Math.hypot(x - h.x, y - h.y) < h.r + player.r + 4); }
       else if (!h.hit && gap > 0 && gap < 30 && player.dashCd <= 0) return { x: rx, y: ry, dash: true }; // a ring: dash through it, towards the middle
@@ -220,6 +239,13 @@ function playRun(env, starter, seed) {
       if (e.boss) { bossDanger(e, far); continue; }
       const L = game.ATTACKS[e.attack];
       if (e.attack === 'slam') { const r = L.r * (e.mini ? game.MINI.reach : 1) + player.r + 6; if (far < r) dangers.push((x, y, t) => t >= Math.min(e.modeLeft, 0.5) && Math.hypot(x - e.x, y - e.y) < r); }
+      else if (e.plan) { // the Air's own monsters: their warning shows all of it, so it goes as soon as it has seen it
+        const up = e.mode === 'windup' ? e.modeLeft : 0, { at, len, paths, spots } = e.plan; if (up > L.windup * 0.7) continue;
+        if (e.attack === 'roll') path(at, L.wide / 2, i => e.mode === 'windup' ? up + i * 4 / L.pace : (i * 4 - len) / L.pace + e.modeLeft);
+        else if (e.attack === 'twin') for (const p of paths) path(p, L.r, i => up + i / (p.length - 1) * L.run);
+        else if (e.attack === 'spears') for (const o of spots) round(o, L.r, up);
+        else { round(e.plan, L.r, up + L.fly); arms(e.plan, up + L.fly); }
+      }
       else if (e.attack === 'beam') { if (e.mode === 'lunge' || e.modeLeft <= L.lock) turning(e, L, far); }
       else if (L.speed && L.time && (e.mode === 'lunge' || e.modeLeft <= L.windup * 0.4)) { // its aim is locked: keep out of the lane
         const ux = Math.cos(e.lungeAng), uy = Math.sin(e.lungeAng), len = (e.attack === 'slide' ? game.laneLength(e) : L.speed * L.time) + e.r;
