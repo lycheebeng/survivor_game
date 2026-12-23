@@ -2,6 +2,7 @@
 sprites/video_sample/
 # Local state written by the stop-checks hook
 .claude/hooks/.stop-checks-state.json
+.claude/hooks/.sim-passed.json
 .claude/settings.local.json
 # Python caches
 __pycache__/

@@ -13,6 +13,8 @@ const fx3d = (() => {
     rock:  { main: [.62, .48, .36], core: [.95, .8, .58], dark: [.17, .12, .11], glow: '#d08a3a' },
     magma: { main: [.42, .2, .15], core: [1, .55, .12], dark: [.1, .04, .05], glow: '#ff5a1a' },
     spark: { main: [.72, .56, 1], core: [1, .99, .86], dark: [.18, .08, .45], glow: '#a98aff' },
+    grave: { main: [.44, .17, .9], core: [.82, .6, 1], dark: [.08, .02, .18], glow: '#9a4dff' },
+    stone: { main: [.36, .35, .43], core: [.68, .66, .66], dark: [.1, .09, .14], glow: '#9a4dff' },
   };
 
   // ---------- The shader: one flat grid that the graphics card bends into each shape ----------
@@ -272,6 +274,27 @@ const fx3d = (() => {
     jet(e) { tail('water', e.x, e.y, 0, e.a, e.r, 85, 0.42, { seed: e.s, P: [0.9, 0.7, 0.6, 0], wrap: [1.6, 3, 5, 14], top: 0.3 }); }, // a piece of its stream
     jet_hit(e) { crown('water', e.x, e.y, e.r * 1.25, e.r * 1.1, 0.42, { seed: e.s }); light('water', e.x, e.y, e.r * 4, 0.5); }, // the splash at its front
     wave(e) { add(WAVE, 'water', e.x, e.y, { size: [e.r * 0.9, e.wide * 0.6, 34], turn: e.a, wrap: [3, 1.2, 0, 1.6], cut: -0.1, top: 0.45, seed: e.s }); }, // one crest of the closing wave
+    // Gravewing, the Air boss. Its circles too are as wide as they are high
+    fist_hit(e) {
+      const R = e.R, wide = R * out(Math.min(1, e.k * 2.2));
+      ring('grave', e.x, e.y, 0, 0.7, melt(e.k, 0.4), { size: [wide, wide / TILT, 1], seed: e.s, wrap: [2, 1.5, 1, 1] });
+      crown('stone', e.x, e.y, R * 0.7, R * 0.6 * Math.sin(Math.min(1, e.k * 1.3) * Math.PI * 0.85), melt(e.k, 0.4), { seed: e.s }); chunks('stone', e.x, e.y, 8, R, 11, e.k, e.s); light('grave', e.x, e.y, R * 2, 0.6 * (1 - e.k));
+    },
+    graveburst(e) { // its breath running out over the ground; r = how far it has come
+      const R = e.r, size = [R, R / TILT, 1];
+      ring('grave', e.x, e.y, 0, 0.5, 0.5 + 0.2 * e.k, { size, seed: e.s, wrap: [2, 1.5, 1, 2] });
+      for (let i = 0; i < 12; i++) { const a = i / 12 * TAU + 0.3; tube('grave', e.x + Math.cos(a) * R * 0.88, e.y + Math.sin(a) * R * 0.88, 15, 5, 34 + (i % 3) * 12, 0.36, { seed: i, wrap: [1.2, 2.5, 3, 7], top: 0.3 }); }
+      light('grave', e.x, e.y, R * 1.8, 0.6);
+    },
+    rockfall_hit(e) { const R = e.R, wide = R * out(Math.min(1, e.k * 2)); ring('stone', e.x, e.y, 0, 0.75, melt(e.k, 0.3), { size: [wide, wide / TILT, 1], seed: e.s, wrap: [2, 1.5, 1, 1] }); chunks('stone', e.x, e.y, 7, R, 11, e.k, e.s); light('grave', e.x, e.y, R * 1.8, 0.4 * (1 - e.k)); },
+    darksun_hit(e) {
+      const R = e.R, wide = R * (0.3 + 0.7 * out(Math.min(1, e.k * 2)));
+      boom('grave', e.x, e.y, R * 0.6, e.k, e.s); ring('grave', e.x, e.y, 0, 0.8, melt(e.k, 0.35), { size: [wide, wide / TILT, 1], seed: e.s + 8, wrap: [2, 1.5, 1, 2] }); light('grave', e.x, e.y, R * 1.8, 0.35 * (1 - e.k));
+    },
+    crash_hit(e) {
+      const R = e.R, wide = R * (0.35 + 0.65 * out(Math.min(1, e.k * 2)));
+      boom('stone', e.x, e.y, R * 0.7, e.k, e.s); ring('grave', e.x, e.y, 0, 0.8, melt(e.k, 0.35), { size: [wide, wide / TILT, 1], seed: e.s + 8, wrap: [2, 1.5, 1, 2] }); chunks('stone', e.x, e.y, 12, R, 15, e.k, e.s); light('grave', e.x, e.y, R * 2.2, 0.6 * (1 - e.k));
+    },
     frozen(e) { for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + 0.5; spike('ice', e.x + Math.cos(a) * e.R, e.y + Math.sin(a) * e.R * TILT, e.R * 0.32, e.R * (0.9 + (i % 3) * 0.35), { P: [0.5, 0, 0, 0], turn: a, seed: i, back: Math.sin(a) < 0 }); } },
   };
 

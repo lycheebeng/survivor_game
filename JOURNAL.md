@@ -2,6 +2,33 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-24: Gravewing, the boss of the Air (part 3)
+
+- **What:** the Air's giant is now Gravewing, a dark winged boss that flies over the open sky (`BOSSES` `index.html:1279`).
+  - **Twin Fists:** a blow on one side, one on the other, then a breath that spreads. Behind it you are safe (`:1382`, `:1389`).
+  - **Dark Sun:** a black ball follows you and pulls you in, then stops and bursts (`:1400`, `:1404`).
+  - **Falling Sky** (after half its health): it flies off, rocks fall in three waves, then it lands where you stood. You can't hurt it while it is away (`gone` `:1379`, `:1410`).
+  - In stage 3 its shadow already glides by (`bigWings` `:3177`).
+- **Pictures:** made by `node tools/make_air_boss.js`; see `sprites/boss/gravewing_review.html`.
+- **From the code review:** the fists came exactly 0.5 s apart, as long as you are safe after a hit, so the second one hit or missed by luck. Now 0.55 s. The bot also walked to the empty spot while the boss was in the sky (`tools/sim.js:293`).
+- **Meteors, limited (your choice):** one cast hits the same enemy at most 4 times (`METEOR_MOST` `:197`). Before, all 14 fell on a boss that was alone, and Gravewing died in 2 s.
+- **Result with the old air push:** in 100 whole runs, 35 reached the Air and 22 of those won (63%; the goal is 55 to 75%). The middle Gravewing fight took 37 s (goal 30 to 60 s).
+- **Good to know:** one of the 23 fights still took only 2 s. All its damage was fire, which does double damage to air: 4 meteors took more than half of the boss's health, fireballs and normal shots the rest. And the boss rarely wins: 12 of the 13 deaths in the Air were in stage 3.
+- **Air upgrade, gentler (your steps):** 10, 15, 20, 25, 30% more push instead of 20% per level (`ORB` `index.html:233`). Ice Shot and Firestorm have no push of their own and now follow the same steps (my call). The weaker push made the game harder: the bot won 11 of 100 runs instead of 22.
+- **Set right again (my call):** the Air's normal monsters now have 5 times the health instead of 6 (`tough` `index.html:257`). 100 whole runs: 30 reached the Air and 17 of those won (57%); the middle Gravewing fight took 33 s. With 4.5 times it was 70%, but the fight only 24 s.
+- **Skills:** `create-game-assets` and `stylized-3d-vfx` (the look), `superpowers:test-driven-development` (tests first), `game-dev-lessons` (two new lessons), `verify` (games and pictures); a sub-agent reviewed the code.
+
+## 2026-12-24: Testing takes less time, with the same tests
+
+- **What:** a full round took 168 s instead of 268 s, with the same 5 games and every test still there.
+  - **One command:** `node tools/test_all.js` runs the games, the arena tests and the combat tests, with at most 6 busy processes.
+  - **No double games:** the stop hook skips the 5 games if they already passed on exactly the same code (`tools/code_state.js`, `tools/sim.js:425`, `.claude/hooks/stop-checks.js:63`).
+  - **Combat tests:** 4 processes instead of 2, and the 65-second drawing test is now 4 tests, one per stage (`tools/combat_tests.js:1579`).
+- **Stricter than before:** the hook now also notices changes in `maps/` and `fx3d.js`. It used to miss them.
+- **Checked:** broken on purpose (a map, a drawing, a crashing or silent test part): each one was caught. All 384 scenes are still drawn.
+- **Left out:** loading the game faster in the bot games. It saved only 13 s and was less like the real browser.
+- **Skills:** `game-dev-lessons` (before changing the tests).
+
 ## 2026-12-23: The Air has its own monsters (part 2)
 
 - **What:** the Air's new monsters fight now (`AIR_MONSTERS` `index.html:1659`).

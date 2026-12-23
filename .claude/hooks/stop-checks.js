@@ -1,11 +1,12 @@
 // Stop hook: runs the quick checks whenever Claude tries to finish a turn.
 // - Skips if no code changed since the last time the checks passed.
+// - Doesn't play the 5 games again if node tools/sim.js 5 1 already passed on exactly this code.
 // - Runs at most 3 times in a row (a chain of "fix it" retries); after that it lets Claude stop and warns you.
 // - On failure: prints what broke to stderr and exits 2, which sends Claude back to fix it.
-const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
+const fs = require('fs'), path = require('path'), os = require('os');
 const { spawnSync } = require('child_process');
 
-const ROOT = path.resolve(__dirname, '..', '..');
+const { ROOT, codeFiles, codeHash: hashNow, simPassed } = require('../../tools/code_state.js');
 const STATE = path.join(__dirname, '.stop-checks-state.json');
 const MAX_RUNS_IN_A_ROW = 3;
 const BUDGET_MS = 120000; // two minutes in total; keep it under the "timeout" in .claude/settings.json
@@ -13,22 +14,7 @@ const BUDGET_MS = 120000; // two minutes in total; keep it under the "timeout" i
 let input = {};
 try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch {}
 
-// The code files: the game and the tools. Sprites, sounds and notes don't count.
-function codeFiles() {
-  const out = [path.join(ROOT, 'index.html')];
-  (function walk(dir) {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const p = path.join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (/\.(js|json)$/.test(e.name)) out.push(p);
-    }
-  })(path.join(ROOT, 'tools'));
-  return out;
-}
-const files = codeFiles();
-const hash = crypto.createHash('sha1');
-for (const f of files) hash.update(path.relative(ROOT, f) + '\0').update(fs.readFileSync(f));
-const codeHash = hash.digest('hex');
+const files = codeFiles(), codeHash = hashNow();
 
 let state = {};
 try { state = JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch {}
@@ -74,7 +60,7 @@ for (const f of files.filter(f => f.endsWith('.json'))) {
 // 2. Types: the project has no type checker, so there is nothing to run.
 
 // 3. Tests: 5 seeded bot runs of the real game, including its console.assert self-checks.
-if (!failures.length) run('tests (node tools/sim.js 5 1)', ['tools/sim.js', '5', '1']);
+if (!failures.length && !simPassed(codeHash)) run('tests (node tools/sim.js 5 1)', ['tools/sim.js', '5', '1']);
 
 if (failures.length) {
   console.error(`Stop checks failed (try ${state.runsInARow} of ${MAX_RUNS_IN_A_ROW}). Fix these before finishing:\n\n` + failures.join('\n\n'));
