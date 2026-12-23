@@ -2,6 +2,29 @@
 
 Short notes on what changed, why, and which skills were used. Newest first.
 
+## 2026-12-23: Tidemaw is harder
+
+- **What** (`index.html`): Tidemaw has 2 times the health of the other bosses (`hp` in its row `:1053`, used at `:1365`) and waits 1.4 to 2.55 seconds between skills (first 2 to 3.5, then 0.8 to 1.6, now the middle), and 0.875 to 1.6 seconds after half health. It starts no other skill while its wave is still closing (`:1090`). Normal Sea monsters hit 50% as hard instead of 55% (`SEA_HIT` `:1062`), so more games reach the boss.
+- **Why:** you said the fight feels easy. It was over too soon: about 16 seconds and 2 or 3 attacks, usually without losing any health. After you played the first harder version you said the attacks came too often, so the pauses went to the middle.
+- **Checked:** 158 combat and 74 arena tests (3 new ones), 5 full games, pictures of the fight. The Volcano plays exactly as before.
+- **Balance:** 40 full Sea games: 22 won (18 before). A boss fight now takes about 35 seconds with 5 attacks; the bot won 22 of 24 and usually lost almost no health. With the console shortcut (level 22, 3 orbs, no upgrades) it won 82 of 100 and lost about 54 health; 96 of 100 at first, 73 of 100 with the shortest pauses.
+- **Not known:** how it feels to you. A weak team can need a few minutes for this boss. While wading, Geyser Chain is still hard to walk out of; dash.
+- **Skills:** test-driven-development, game-dev-lessons, verify. Your words "feels easy" and "abit too hard" started it.
+
+## 2026-12-23: Tidemaw, the boss of the Sea (part 3 of 3)
+
+- **What** (`index.html`): an old orca in bronze armour with three skills (`BOSSES` `:1052`).
+  - **Geyser Chain:** five circles, one after another, where you stand (`:1185`).
+  - **Tide Cutter:** a straight water jet; the wet line it leaves bursts a moment later (`:1191`).
+  - **Closing Tide** (after half health): a ring of water closes in. Leave through the gap (`:1215`).
+  - In stage 3 a big fin circles in the deep water; it never hits (`:2469`). Looks: `fx3d.js`. Art: `tools/make_sea_boss.js`, page `sprites/boss/tidemaw_review.html`.
+  - Normal Sea monsters now hit 55% as hard: `SEA_HIT` `:1061`.
+- **Why:** the Sea needed its own end fight. Our own design; only the idea of a big armoured water boss comes from elsewhere.
+- **Checked:** 155 combat and 74 arena tests, 5 full games, pictures of every skill. A separate review found 2 real bugs, both fixed with a test first: the boss got stuck on corners because the way-finding thought it was thinner than it is (`:496`), and it could run out of attacks beside a rock (`:1078`).
+- **Balance:** the bot won 3 of 20 and always died before the boss; now 18 of 40, the low end of the target (9 to 14 of 20). The Volcano plays as before.
+- **Not known:** how hard Tidemaw is for a person. The bot won all 18 games in which it reached the boss, and saw only 2 or 3 boss attacks per fight. While wading, Geyser Chain is hard to walk out of; dash.
+- **Skills:** executing-plans, test-driven-development, systematic-debugging, create-game-assets, stylized-3d-vfx, game-dev-lessons, verify.
+
 ## 2026-12-23: The Sea has its own monsters (part 2 of 3)
 
 - **What** (`index.html`): four new monsters with their own attacks (`SPECIES` `:98`, `ATTACKS` `:997`). Which ones come in each stage: `SEA_MONSTERS` `:1226`.
